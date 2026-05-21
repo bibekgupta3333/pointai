@@ -1,0 +1,90 @@
+{
+  "version": "1.0.0",
+  "extensions": {
+    "terminal": {
+      "name": "Terminal Service",
+      "description": "Run shell commands safely with blocked patterns (rm -rf /, sudo, dd, etc.)",
+      "tools": 3,
+      "risk": "L0–L2",
+      "permissions": ["shell"],
+      "providers": {
+        "opencode": "built-in",
+        "claude-code": "built-in",
+        "codex": "built-in",
+        "cursor": "built-in"
+      },
+      "config": {
+        "type": "local",
+        "command": ["node", "extensions/terminal/index.js"]
+      }
+    },
+    "browser": {
+      "name": "Browser Service",
+      "description": "Read and control Chrome/Safari: get URL, page text, execute JavaScript, open URLs",
+      "tools": 4,
+      "risk": "L0–L2",
+      "permissions": ["accessibility"],
+      "providers": {
+        "opencode": "built-in",
+        "claude-code": "needs-extension",
+        "codex": "needs-extension",
+        "cursor": "needs-extension"
+      },
+      "config": {
+        "type": "local",
+        "command": ["node", "extensions/browser/index.js"]
+      }
+    },
+    "git": {
+      "name": "Git Service",
+      "description": "Git operations: status, diff, log, branches, commit, ripgrep search",
+      "tools": 6,
+      "risk": "L0–L2",
+      "permissions": ["filesystem"],
+      "providers": {
+        "opencode": "built-in",
+        "claude-code": "built-in",
+        "codex": "needs-extension",
+        "cursor": "needs-extension"
+      },
+      "config": {
+        "type": "local",
+        "command": ["node", "extensions/git/index.js"]
+      }
+    },
+    "cloud": {
+      "name": "Cloud Service",
+      "description": "AWS CLI and kubectl with safety blocks (no exec, delete, drain, etc.)",
+      "tools": 4,
+      "risk": "L0–L3",
+      "permissions": ["shell", "network"],
+      "providers": {
+        "opencode": "needs-extension",
+        "claude-code": "needs-extension",
+        "codex": "needs-extension",
+        "cursor": "needs-extension"
+      },
+      "config": {
+        "type": "local",
+        "command": ["node", "extensions/cloud/index.js"]
+      }
+    },
+    "filesystem": {
+      "name": "Filesystem Service",
+      "description": "Read and write files within allowed directories (official @modelcontextprotocol/server-filesystem)",
+      "tools": "~6",
+      "risk": "L1–L2",
+      "permissions": ["filesystem"],
+      "providers": {
+        "opencode": "built-in",
+        "claude-code": "built-in",
+        "codex": "needs-extension",
+        "cursor": "needs-extension"
+      },
+      "config": {
+        "type": "local",
+        "command": ["npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+      }
+    }
+  }
+}

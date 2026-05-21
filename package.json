@@ -1,0 +1,14 @@
+{
+  "name": "pointer-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cursor-aware desktop AI operator — understands what's under your cursor and acts on it",
+  "scripts": {
+    "start": "opencode pointer",
+    "dev": "opencode"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0"
+  }
+}
