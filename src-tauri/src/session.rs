@@ -19,7 +19,7 @@ pub fn now_secs() -> u64 {
         .as_secs()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CaptureMode {
     Text,

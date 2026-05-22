@@ -26,7 +26,7 @@ This tracker is based on:
 | File IPC fallback | `DONE` | React panel still polls `drawer.html` as compatibility payload |
 | Structured backend state | `DONE` | `error.rs`, `events.rs`, `storage.rs`, `settings.rs`, `security.rs` + `initialize_app` command |
 | Session persistence | `DONE` | `session.rs` — save/load/index/clear with atomic writes, corrupt recovery, 20 tests |
-| Rust context capture | `TODO` | Still mostly Node/shell via `pointer-drawer.js` |
+| Rust context capture | `DONE` | `context/macos.rs` — cursor via core-graphics, app via osascript, clipboard via pbpaste, region via screencapture |
 | Provider runtime in Rust | `TODO` | Still in Node drawer script |
 | UI design system implementation | `DOING` | React shell/empty/error states exist; full component library pending |
 | Follow-up composer | `TODO` | Designed but not implemented |
@@ -41,7 +41,7 @@ This tracker is based on:
 | M0 | Stabilize current app | `DONE` |
 | M1 | Backend foundation modules | `DONE` |
 | M2 | Session storage | `DONE` |
-| M3 | Rust context capture | `TODO` |
+| M3 | Rust context capture | `DONE` |
 | M4 | Provider runtime | `TODO` |
 | M5 | Prompt builder | `TODO` |
 | M6 | Structured frontend renderer | `DOING` |
@@ -177,15 +177,15 @@ src-tauri/src/context/
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Create context module | `TODO` |  | platform boundary |
-| Implement clipboard capture | `TODO` |  | `pbpaste` bridge first |
-| Implement cursor capture | `TODO` |  | `osascript` bridge first |
-| Implement active app capture | `TODO` |  | System Events bridge first |
-| Implement text context command | `TODO` |  | source = selection/clipboard/none |
-| Implement region capture command | `TODO` |  | `screencapture -i -x` |
-| Store captures under `~/.pointer/captures` | `TODO` |  | replay-stable paths |
-| Normalize permission errors | `TODO` |  | Screen Recording, Accessibility |
-| Handle region cancel cleanly | `TODO` |  | no crash/no bad session |
+| Create context module | `DONE` |  | `mod.rs` + `macos.rs` with platform boundary |
+| Implement clipboard capture | `DONE` |  | `pbpaste` bridge, returns empty string on failure |
+| Implement cursor capture | `DONE` |  | `core-graphics` 0.25 native (no subprocess) |
+| Implement active app capture | `DONE` |  | `osascript` System Events bridge, graceful "unknown" fallback |
+| Implement text context command | `DONE` |  | `capture_context("text")` → `CapturedContext` with cursor, app, clipboard |
+| Implement region capture command | `DONE` |  | `screencapture -i`, stores to `~/.pointer/captures/region_<ts>.png` |
+| Store captures under `~/.pointer/captures` | `DONE` |  | replay-stable ISO-timestamped paths via `StorageLayout` |
+| Normalize permission errors | `DONE` |  | `REGION_CANCELLED`, `CONTEXT_CAPTURE_FAILED`, `INVALID_CAPTURE_MODE` |
+| Handle region cancel cleanly | `DONE` |  | `screencapture` non-zero exit → typed error; missing file → `REGION_CANCELLED` |
 
 ## Acceptance
 

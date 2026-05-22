@@ -1,9 +1,10 @@
 use serde::Serialize;
 
+use crate::context;
 use crate::error::{AppError, codes};
 use crate::paths::{home_dir, is_pointer_owned_path};
 use crate::security;
-use crate::session::{self, CapturedContext, Message, MessageRole, Session, SessionStatus, generate_id, now_secs, to_summary};
+use crate::session::{self, CaptureMode, CapturedContext, Message, MessageRole, Session, SessionStatus, generate_id, now_secs, to_summary};
 use crate::settings::AppSettings;
 use crate::storage::StorageLayout;
 
@@ -174,6 +175,37 @@ pub fn list_sessions(limit: Option<u32>) -> Result<Vec<session::SessionSummary>,
 pub fn clear_history(scope: String) -> Result<(), AppError> {
     let storage = StorageLayout::new();
     session::clear_history(&storage, &scope)
+}
+
+/// ── Context capture commands ─────────────────────────────────────────
+
+use crate::context::get_mouse_position;
+
+#[tauri::command]
+pub fn capture_context(mode: String) -> Result<CapturedContext, AppError> {
+    let storage = StorageLayout::new();
+    let capture_mode = match mode.as_str() {
+        "text" => CaptureMode::Text,
+        "region" => CaptureMode::Region,
+        "clipboard" => CaptureMode::Clipboard,
+        _ => {
+            return Err(AppError::new("INVALID_CAPTURE_MODE")
+                .message("Mode must be one of: text, region, clipboard")
+                .recoverable(true))
+        }
+    };
+    context::capture_context(&storage, capture_mode)
+}
+
+#[tauri::command]
+pub fn capture_region(sound: Option<bool>) -> Result<String, AppError> {
+    let storage = StorageLayout::new();
+    context::capture_region(&storage, sound.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn get_cursor_position_cmd() -> Result<(f64, f64), AppError> {
+    Ok(get_mouse_position())
 }
 
 #[cfg(test)]

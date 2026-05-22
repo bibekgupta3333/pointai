@@ -1,4 +1,5 @@
 mod commands;
+mod context;
 mod error;
 mod events;
 mod paths;
@@ -9,8 +10,9 @@ mod storage;
 mod window;
 
 use commands::{
-    check_mtime, clear_history, get_home_dir, initialize_app, list_sessions, read_file,
-    redact_text, replay_last_session, start_session,
+    capture_context, capture_region, check_mtime, clear_history, get_cursor_position_cmd,
+    get_home_dir, initialize_app, list_sessions, read_file, redact_text, replay_last_session,
+    start_session,
 };
 use window::{create_main_window, LaunchOptions};
 
@@ -34,6 +36,9 @@ pub fn run() {
             replay_last_session,
             list_sessions,
             clear_history,
+            capture_context,
+            capture_region,
+            get_cursor_position_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");
