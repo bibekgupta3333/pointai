@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn test_get_active_app_returns_something() {
-        let (name, bundle) = get_active_app();
+        let (name, _bundle) = get_active_app();
         assert!(!name.is_empty());
     }
 

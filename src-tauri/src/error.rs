@@ -62,6 +62,7 @@ pub mod codes {
     pub const SESSION_NOT_FOUND: &str = "SESSION_NOT_FOUND";
     pub const SESSION_SAVE_FAILED: &str = "SESSION_SAVE_FAILED";
     pub const PATH_NOT_ALLOWED: &str = "PATH_NOT_ALLOWED";
+    pub const PROVIDER_TIMEOUT: &str = "PROVIDER_TIMEOUT";
     pub const INTERNAL_ERROR: &str = "INTERNAL_ERROR";
 }
 

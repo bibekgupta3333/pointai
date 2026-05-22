@@ -42,7 +42,7 @@ This tracker is based on:
 | M1 | Backend foundation modules | `DONE` |
 | M2 | Session storage | `DONE` |
 | M3 | Rust context capture | `DONE` |
-| M4 | Provider runtime | `TODO` |
+| M4 | Provider runtime | `DONE` |
 | M5 | Prompt builder | `TODO` |
 | M6 | Structured frontend renderer | `DOING` |
 | M7 | Engaging UI refresh | `TODO` |
@@ -214,27 +214,27 @@ src-tauri/src/provider/
 ## Tasks
 
 | Task | Status | Owner | Notes |
-|---|---|---|---|
-| Define provider adapter trait/interface | `TODO` |  | id, detect, send/stream |
-| Implement provider detection | `TODO` |  | `which opencode`, `which codex` |
-| Implement opencode adapter | `TODO` |  | one-shot first |
-| Implement codex adapter | `TODO` |  | one-shot first |
-| Implement process timeout | `TODO` |  | default 120s |
-| Implement cancellation | `TODO` |  | kill child process |
-| Emit provider start event | `TODO` |  | frontend status |
-| Emit provider chunk event | `TODO` |  | streaming |
-| Emit provider done/error events | `TODO` |  | normalized errors |
-| Add `get_provider_status` command | `TODO` |  | availability list |
-| Add `set_provider` command | `TODO` |  | active provider setting |
-| Add `send_message` command | `TODO` |  | appends user message, invokes provider |
-| Add `cancel_provider` command | `TODO` |  | cancels active request |
+|---|---|---|---|---|
+| Define provider adapter trait/interface | `DONE` |  | `Provider` trait in mod.rs: id, label, build_command, supports_* |
+| Implement provider detection | `DONE` |  | `which opencode` / `which codex` / `which claude` via detect_binary |
+| Implement opencode adapter | `DONE` |  | `opencode run <prompt>` via OpenCodeProvider |
+| Implement codex adapter | `DONE` |  | `codex -p <prompt>` via CodexProvider |
+| Implement process timeout | `DONE` |  | Default 120s, checked every 500ms poll; `PROVIDER_TIMEOUT` error |
+| Implement cancellation | `DONE` |  | `cancel_provider` command → AtomicBool flag → reader thread stops → child.kill() |
+| Emit provider start event | `DONE` |  | `pointer://provider-start` with session_id + provider |
+| Emit provider chunk event | `DONE` |  | `pointer://provider-chunk` with session_id + chunk, per line |
+| Emit provider done/error events | `DONE` |  | `pointer://provider-done` / `pointer://provider-error` with metadata |
+| Add `get_provider_status` command | `DONE` |  | delegates to `provider::detect_providers()` |
+| Add `set_provider` command | `DONE` |  | updates `settings.active_provider`, persists to settings.json |
+| Add `send_message` command | `DONE` |  | async: append msg → detect adapter → spawn → stream events → save response + update session status |
+| Add `cancel_provider` command | `DONE` |  | sets `AtomicBool` via `ProviderState.cancel_current()` |
 
 ## Acceptance
 
-- Missing provider renders recoverable error.
-- Provider timeout does not freeze UI.
-- opencode/codex can be switched from backend state.
-- Provider output can stream to frontend.
+- Missing provider renders recoverable error. ✅ `send_message` returns `PROVIDER_NOT_FOUND` (recoverable) + `PROVIDER_ERROR` event
+- Provider timeout does not freeze UI. ✅ `run_provider` polls `recv_timeout(500ms)` checking cancel/timeout — main loop always responsive
+- opencode/codex can be switched from backend state. ✅ `set_provider` updates settings; `start_session` reads `settings.active_provider`
+- Provider output can stream to frontend. ✅ Per-line `PROVIDER_CHUNK` events emitted as stdout is read; `PROVIDER_DONE` with full text on completion
 
 ---
 
@@ -531,7 +531,7 @@ bash scripts/phase.sh status
 
 | Question | Status | Decision Needed |
 |---|---|---|
-| Should provider streaming be line-based or byte-chunk based? | `TODO` | Before M4 |
+| Should provider streaming be line-based or byte-chunk based? | `DONE` | Line-based via `BufReader::read_line` — natural for CLI tools |
 | Should region images be passed to opencode/codex or only path referenced first? | `TODO` | Before M5 |
 | Should panel run as single-instance app? | `TODO` | Before M9 |
 | Should history be on by default? | `TODO` | Before M10 |
@@ -545,3 +545,4 @@ bash scripts/phase.sh status
 |---|---|
 | 2026-05-21 | Created tracker from backend + UI implementation plan |
 | 2026-05-21 | Migrated panel shell to React/TSX with Vite; kept `drawer.html` fallback |
+| 2026-05-22 | M4 — Provider Runtime: `provider/` module with trait, detection, adapters (opencode, codex), process runner with timeout + cancellation + streaming events, 4 new Tauri commands |

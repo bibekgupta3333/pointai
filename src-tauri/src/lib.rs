@@ -3,6 +3,7 @@ mod context;
 mod error;
 mod events;
 mod paths;
+mod provider;
 mod security;
 mod session;
 mod settings;
@@ -10,19 +11,21 @@ mod storage;
 mod window;
 
 use commands::{
-    capture_context, capture_region, check_mtime, clear_history, get_cursor_position_cmd,
-    get_home_dir, initialize_app, list_sessions, read_file, redact_text, replay_last_session,
-    start_session,
+    cancel_provider, capture_context, capture_region, check_mtime, clear_history,
+    get_cursor_position_cmd, get_home_dir, get_provider_status, initialize_app, list_sessions,
+    read_file, redact_text, replay_last_session, send_message, set_provider, start_session,
 };
 use window::{create_main_window, LaunchOptions};
 
 pub fn run() {
+    use tauri::Manager;
     let launch_options = LaunchOptions::from_env_args();
 
     tauri::Builder::default()
         .setup(move |app| {
             let storage = storage::StorageLayout::new();
             let _ = storage.ensure_dirs();
+            app.manage(provider::ProviderState::new());
             create_main_window(app, launch_options)?;
             Ok(())
         })
@@ -39,6 +42,10 @@ pub fn run() {
             capture_context,
             capture_region,
             get_cursor_position_cmd,
+            get_provider_status,
+            set_provider,
+            send_message,
+            cancel_provider,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");
