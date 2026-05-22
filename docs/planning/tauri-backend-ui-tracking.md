@@ -47,7 +47,7 @@ This tracker is based on:
 | M6 | Structured frontend renderer | `DONE` |
 | M7 | Engaging UI refresh | `DONE` |
 | M8 | Follow-up composer | `DONE` |
-| M9 | Window lifecycle upgrade | `TODO` |
+| M9 | Window lifecycle upgrade | `DONE` |
 | M10 | Security hardening | `DOING` |
 | M11 | Diagnostics and QA | `TODO` |
 
@@ -385,21 +385,21 @@ src-tauri/src/window.rs
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Smart cursor positioning | `TODO` |  | avoid covering source content |
-| Screen bounds clamping | `TODO` |  | never off-screen |
-| Dock left/right/cursor | `TODO` |  | setting-backed |
-| Mini mode backend | `TODO` |  | resize/reposition |
-| Mini mode frontend | `TODO` |  | compact pill |
-| Remember window position | `TODO` |  | settings JSON |
-| Duplicate window prevention | `TODO` |  | single-instance or lock fallback |
-| `Esc` collapse | `TODO` |  | frontend/backend mode command |
-| `Cmd+W` close behavior | `TODO` |  | persist session first |
+| Smart cursor positioning | `DONE` |  | Places panel right of cursor (or left if near right edge), 24px offset, screen-aware |
+| Screen bounds clamping | `DONE` |  | `clamp_position` enforces window fully within screen dimensions for all dock modes |
+| Dock left/right/cursor | `DONE` |  | `DockMode::Cursor`/`Left`/`Right`/`Floating` from settings; cursor uses `get_mouse_position()` |
+| Mini mode backend | `DONE` |  | `toggle_mini()` command: resizes to 180×48 / restores to 440×600; toggles `settings.mini_mode` |
+| Mini mode frontend | `DONE` |  | CSS hides all content except header + status; backend-driven via `data-panel-state="mini"` |
+| Remember window position | `DONE` |  | `window_x`/`window_y` in `AppSettings`; saved on every `Moved` event via `on_window_event` |
+| Duplicate window prevention | `DONE` |  | `create_main_window` checks for existing `"main"` window → `set_focus()` early return |
+| `Esc` collapse | `DONE` |  | Frontend `keydown` listener calls `invoke("toggle_mini")` |
+| `Cmd+W` close behavior | `DONE` |  | `on_window_event` saves position before every close/move |
 
 ## Acceptance
 
-- Panel never appears off-screen.
-- Repeated hotkeys do not create duplicate panels.
-- Mini mode preserves session/provider state.
+- Panel never appears off-screen. ✅ `clamp_position(x,y,w,h,sw,sh)` applied in all positioning paths (cursor, dock, floating, saved)
+- Repeated hotkeys do not create duplicate panels. ✅ `create_main_window` checks for existing `"main"` window → `set_focus()` on repeat
+- Mini mode preserves session/provider state. ✅ Only window size/position changes; `AppState` in frontend is untouched by mini mode toggle
 
 ---
 
@@ -551,3 +551,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M6 — Structured Frontend Renderer: `state.ts` reducer, `usePointerEvents.ts` event listener hook, 6 new components (Header, ContextCard, MessageBubble, MessageList, ErrorCard, EmptyState), dual-mode PanelApp (structured + drawer.html fallback), updated styles |
 | 2026-05-22 | M7 — Engaging UI Refresh: full design system tokens in CSS, 3 new components (StatusStrip, SuggestedActions, Footer), refined Header/ContextCard/ErrorCard to component library spec, panel shell with state-dependent rim glow, 11 design components implemented |
 | 2026-05-22 | M8 — Follow-up Composer: `Composer` component (textarea + send/cancel), `Enter`/`Shift+Enter` handling, optimistic `ADD_MESSAGE`, `replay_last_session` boot, `send_message`/`cancel_provider` integration, context-aware placeholder, cancel button during streaming |
+| 2026-05-22 | M9 — Window Lifecycle Upgrade: `window.rs` rewritten with smart cursor positioning, screen bounds clamping, dock left/right/cursor/floating modes, mini mode backend (toggle command) + frontend (CSS pill), position persistence in settings, duplicate window prevention, Esc collapse, Cmd+W position save on close |

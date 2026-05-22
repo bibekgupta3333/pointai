@@ -10,6 +10,9 @@ pub struct AppSettings {
     pub dock: DockMode,
     pub theme: Theme,
     pub privacy: PrivacySettings,
+    pub window_x: Option<f64>,
+    pub window_y: Option<f64>,
+    pub mini_mode: bool,
 }
 
 impl Default for AppSettings {
@@ -19,6 +22,9 @@ impl Default for AppSettings {
             dock: DockMode::Cursor,
             theme: Theme::Dark,
             privacy: PrivacySettings::default(),
+            window_x: None,
+            window_y: None,
+            mini_mode: false,
         }
     }
 }
@@ -128,6 +134,9 @@ mod tests {
         assert_eq!(settings.active_provider, "opencode");
         assert!(matches!(settings.dock, DockMode::Cursor));
         assert!(matches!(settings.theme, Theme::Dark));
+        assert!(!settings.mini_mode);
+        assert!(settings.window_x.is_none());
+        assert!(settings.window_y.is_none());
     }
 
     #[test]

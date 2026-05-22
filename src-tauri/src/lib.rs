@@ -16,7 +16,10 @@ use commands::{
     get_cursor_position_cmd, get_home_dir, get_provider_status, initialize_app, list_sessions,
     read_file, redact_text, replay_last_session, send_message, set_provider, start_session,
 };
-use window::{create_main_window, LaunchOptions};
+use window::{
+    create_main_window, get_screen_size_cmd, get_window_position, set_window_position, toggle_mini,
+    LaunchOptions,
+};
 
 pub fn run() {
     use tauri::Manager;
@@ -47,6 +50,10 @@ pub fn run() {
             set_provider,
             send_message,
             cancel_provider,
+            set_window_position,
+            toggle_mini,
+            get_screen_size_cmd,
+            get_window_position,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");

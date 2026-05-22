@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useDrawerHtml } from "./useDrawerHtml";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
+import { listen } from "@tauri-apps/api/event";
 import {
   Header,
   ContextCard,
@@ -89,6 +90,17 @@ export function PanelApp() {
       }
     })();
     return () => { cancelled = true; };
+  }, []);
+
+  // Esc → toggle mini mode; listen for window-mode events
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        invoke("toggle_mini").catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const handleSend = useCallback(

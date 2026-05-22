@@ -622,6 +622,44 @@ body {
   font-size: 13px;
 }
 
+/* ── Mini mode ──────────────────────────────────────── */
+
+/* Triggered by backend: smaller pill-like window size */
+#content[data-panel-state="mini"] {
+  max-width: 180px;
+  max-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#content[data-panel-state="mini"] .structured-view,
+#content[data-panel-state="mini"] .empty-state {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+}
+
+#content[data-panel-state="mini"] .panel-header__title {
+  font-size: 12px;
+}
+
+#content[data-panel-state="mini"] .status-strip {
+  padding: 0;
+}
+
+#content[data-panel-state="mini"] .context-card,
+#content[data-panel-state="mini"] .message-list,
+#content[data-panel-state="mini"] .suggested-actions,
+#content[data-panel-state="mini"] .error-card,
+#content[data-panel-state="mini"] .composer,
+#content[data-panel-state="mini"] .panel-footer {
+  display: none;
+}
+
 /* ── Misc ───────────────────────────────────────────── */
 
 kbd {
