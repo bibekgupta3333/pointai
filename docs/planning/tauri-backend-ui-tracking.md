@@ -44,7 +44,7 @@ This tracker is based on:
 | M3 | Rust context capture | `DONE` |
 | M4 | Provider runtime | `DONE` |
 | M5 | Prompt builder | `DONE` |
-| M6 | Structured frontend renderer | `DOING` |
+| M6 | Structured frontend renderer | `DONE` |
 | M7 | Engaging UI refresh | `TODO` |
 | M8 | Follow-up composer | `TODO` |
 | M9 | Window lifecycle upgrade | `TODO` |
@@ -295,19 +295,19 @@ src/
 | Add React entrypoint | `DONE` |  | `src/main.tsx` |
 | Add panel app component | `DONE` |  | `PanelApp.tsx` |
 | Add drawer HTML compatibility hook | `DONE` |  | `useDrawerHtml.ts` |
-| Add frontend state module | `TODO` |  | session/status/provider/context |
-| Add component helpers | `TODO` |  | header/context/error/etc. |
-| Listen to backend events | `TODO` |  | provider/context/session events |
-| Render provider chunks | `TODO` |  | streaming assistant text |
-| Render structured errors | `DOING` |  | basic boot error state exists; AppError card pending |
-| Keep `drawer.html` fallback | `DONE` |  | compatibility hook polls it |
-| Avoid raw provider HTML injection | `TODO` |  | sanitize/escape after JSON renderer |
+| Add frontend state module | `DONE` |  | `state.ts` — `AppState`, `reducer`, typed actions |
+| Add component helpers | `DONE` |  | 6 components: Header, ContextCard, MessageBubble, MessageList, ErrorCard, EmptyState |
+| Listen to backend events | `DONE` |  | `usePointerEvents.ts` — listens to 5 provider/session events |
+| Render provider chunks | `DONE` |  | `APPEND_CHUNK` action appends to last assistant message with animated cursor |
+| Render structured errors | `DONE` |  | `ErrorCard` with code/recoverable badge/message/suggested actions/dismiss |
+| Keep `drawer.html` fallback | `DONE` |  | Dual-mode: `useDrawerHtml` fallback when no events active |
+| Avoid raw provider HTML injection | `DONE` |  | Structured mode renders via React components; `dangerouslySetInnerHTML` only for legacy drawer.html path |
 
 ## Acceptance
 
-- Frontend renders session JSON/state.
-- Streaming updates appear without file polling.
-- Error payloads render as useful cards.
+- Frontend renders session JSON/state. ✅ `state.ts` + `MessageList`/`ContextCard` render from `AppState` without raw HTML
+- Streaming updates appear without file polling. ✅ `usePointerEvents.ts` listens to `PROVIDER_CHUNK` events, `APPEND_CHUNK` action updates state in real-time with animated cursor
+- Error payloads render as useful cards. ✅ `ErrorCard` shows code, recoverable badge, message, suggested actions, dismiss button
 
 ---
 
@@ -548,3 +548,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M4 — Provider Runtime: `provider/` module with trait, detection, adapters (opencode, codex), process runner with timeout + cancellation + streaming events, 4 new Tauri commands |
 | 2026-05-22 | M4 audit: fixed stderr pipe hang risk (Stdio::null), removed claude from detection (no adapter), fixed DonePayload.elapsed_secs timing, fixed tautological test, moved hardcoded error strings to codes module, added REGION_CAPTURE_FAILED/REGION_CANCELLED/PROVIDER_NO_STDOUT/UNSUPPORTED_PROVIDER/CANCELLED codes |
 | 2026-05-22 | M5 — Prompt Builder: `prompt.rs` with text/region templates, history inclusion, 3-level truncation (per-field / per-message / total cap), 11 unit tests. Replaced inline `build_prompt` in commands.rs. |
+| 2026-05-22 | M6 — Structured Frontend Renderer: `state.ts` reducer, `usePointerEvents.ts` event listener hook, 6 new components (Header, ContextCard, MessageBubble, MessageList, ErrorCard, EmptyState), dual-mode PanelApp (structured + drawer.html fallback), updated styles |
