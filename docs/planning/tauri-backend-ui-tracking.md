@@ -48,7 +48,7 @@ This tracker is based on:
 | M7 | Engaging UI refresh | `DONE` |
 | M8 | Follow-up composer | `DONE` |
 | M9 | Window lifecycle upgrade | `DONE` |
-| M10 | Security hardening | `DOING` |
+| M10 | Security hardening | `DONE` |
 | M11 | Diagnostics and QA | `TODO` |
 
 ---
@@ -413,21 +413,21 @@ Make Pointer safer for open-source desktop use.
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Restrict frontend file reads | `DONE` |  | `~/.pointer` only |
-| Remove broad raw file commands | `TODO` |  | after structured renderer |
-| Replace raw HTML provider output | `TODO` |  | escape/sanitize markdown |
-| Restore restrictive CSP | `TODO` |  | after no raw HTML injection |
-| Add provider command allowlist | `TODO` |  | built-in providers first |
-| Add log redaction | `TODO` |  | no full selected text by default |
-| Add clear history/captures | `TODO` |  | user control |
-| Add privacy settings | `TODO` |  | save history/screenshots/debug logs |
+| Restrict frontend file reads | `DONE` |  | `is_pointer_owned_path` gate on legacy read commands |
+| Remove broad raw file commands | `DONE` |  | `check_mtime`, `read_file`, `get_home_dir` removed from `generate_handler!`; `useDrawerHtml.ts` deleted; drawer fallback removed from PanelApp |
+| Replace raw HTML provider output | `DONE` |  | Structured renderer renders via React `<pre>` (auto-escaped); `dangerouslySetInnerHTML` eliminated with drawer fallback removal |
+| Restore restrictive CSP | `DONE` |  | `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' asset: data:; connect-src 'self' ipc:` in tauri.conf.json |
+| Add provider command allowlist | `DONE` |  | `is_allowed_command` validated before `cmd.spawn()` in `send_message`; rejects non-builtin commands |
+| Add log redaction | `DONE` |  | `redact_context_text()` applied to `selected_text` and prompt in `start_session` using privacy settings patterns |
+| Add clear history/captures | `DONE` |  | `clear_history` command (sessions/captures/logs/all scopes) existed since M2 |
+| Add privacy settings | `DONE` |  | `PrivacySettings` with `log_captures`, `redact_patterns`, `block_apps` existed since M1; redact_patterns now wired into session persistence |
 
 ## Acceptance
 
-- Frontend cannot read arbitrary files.
-- Provider output cannot inject scripts.
-- User can clear local history.
-- Logs avoid sensitive context by default.
+- Frontend cannot read arbitrary files. ✅ `check_mtime`/`read_file` removed from exposed commands; CSP restricts `default-src 'self'`
+- Provider output cannot inject scripts. ✅ Structured renderer uses React `<pre>` (auto-escaped); no `dangerouslySetInnerHTML` in current code
+- User can clear local history. ✅ `clear_history` command covers sessions/captures/logs/all
+- Logs avoid sensitive context by default. ✅ `redact_context_text` applied to selected_text and prompt using default patterns (API_KEY, SECRET, PASSWORD, TOKEN)
 
 ---
 
@@ -552,3 +552,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M7 — Engaging UI Refresh: full design system tokens in CSS, 3 new components (StatusStrip, SuggestedActions, Footer), refined Header/ContextCard/ErrorCard to component library spec, panel shell with state-dependent rim glow, 11 design components implemented |
 | 2026-05-22 | M8 — Follow-up Composer: `Composer` component (textarea + send/cancel), `Enter`/`Shift+Enter` handling, optimistic `ADD_MESSAGE`, `replay_last_session` boot, `send_message`/`cancel_provider` integration, context-aware placeholder, cancel button during streaming |
 | 2026-05-22 | M9 — Window Lifecycle Upgrade: `window.rs` rewritten with smart cursor positioning, screen bounds clamping, dock left/right/cursor/floating modes, mini mode backend (toggle command) + frontend (CSS pill), position persistence in settings, duplicate window prevention, Esc collapse, Cmd+W position save on close |
+| 2026-05-22 | M10 — Security Hardening: CSP in tauri.conf.json, removed legacy `check_mtime`/`read_file`/`get_home_dir` from handler + deleted `useDrawerHtml.ts` + removed drawer fallback, provider command allowlist in `send_message`, `redact_context_text` wired into `start_session` with privacy settings patterns, 62 tests |

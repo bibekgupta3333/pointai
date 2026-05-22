@@ -16,8 +16,9 @@ use crate::session::{
 use crate::settings::AppSettings;
 use crate::storage::StorageLayout;
 
-/// ── Legacy commands (keep during migration) ──────────────────────────
+/// ── Legacy commands (kept for drawer.html fallback compat) ───────────
 
+#[allow(dead_code)]
 #[tauri::command]
 pub fn check_mtime(path: String) -> u64 {
     if !is_pointer_owned_path(&path) {
@@ -31,6 +32,7 @@ pub fn check_mtime(path: String) -> u64 {
         .unwrap_or(0)
 }
 
+#[allow(dead_code)]
 #[tauri::command]
 pub fn read_file(path: String) -> String {
     if !is_pointer_owned_path(&path) {
@@ -39,6 +41,7 @@ pub fn read_file(path: String) -> String {
     std::fs::read_to_string(&path).unwrap_or_default()
 }
 
+#[allow(dead_code)]
 #[tauri::command]
 pub fn get_home_dir() -> String {
     home_dir()
@@ -96,12 +99,18 @@ pub fn start_session(
     let now = now_secs();
     let id = generate_id();
 
+    // Redact sensitive text from context using privacy settings
+    let redacted_text = security::redact_context_text(&context.selected_text, &settings.privacy.redact_patterns);
+    let mut context = context;
+    context.selected_text = redacted_text;
+
     let mut messages = Vec::new();
     if let Some(ref p) = prompt {
         if !p.is_empty() {
+            let redacted_prompt = security::redact_context_text(p, &settings.privacy.redact_patterns);
             messages.push(Message {
                 role: MessageRole::User,
-                content: p.clone(),
+                content: redacted_prompt,
                 timestamp: now,
             });
         }
@@ -239,6 +248,15 @@ pub async fn send_message(
     // Build prompt and spawn process
     let prompt = crate::prompt::build_prompt(&session);
     let mut cmd = adapter.build_command(&prompt);
+
+    // Validate command against allowlist before spawning
+    let cmd_str = cmd.get_program().to_string_lossy().to_string();
+    if !crate::security::is_allowed_command(&cmd_str) {
+        return Err(AppError::new("COMMAND_NOT_ALLOWED")
+            .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
+            .recoverable(true));
+    }
+
     let child = cmd.spawn().map_err(|e| {
         AppError::new(codes::PROVIDER_SPAWN_FAILED)
             .message(format!("Failed to start {}", provider_id))

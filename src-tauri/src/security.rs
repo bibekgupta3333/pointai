@@ -16,7 +16,14 @@ pub fn redact_sensitive(text: &str, patterns: &[String]) -> String {
     result
 }
 
-#[allow(dead_code)]
+/// Redact sensitive text from a captured context payload using privacy settings patterns.
+pub fn redact_context_text(text: &str, patterns: &[String]) -> String {
+    if patterns.is_empty() {
+        return text.to_string();
+    }
+    redact_sensitive(text, patterns)
+}
+
 pub fn is_allowed_command(cmd: &str) -> bool {
     let allowed = ["opencode", "codex", "claude"];
     let trimmed = cmd.trim();
@@ -58,6 +65,17 @@ mod tests {
         assert!(!is_allowed_command("rm -rf /"));
         assert!(!is_allowed_command("bash"));
         assert!(!is_allowed_command("sudo"));
+    }
+
+    #[test]
+    fn test_redact_context_text_empty_patterns() {
+        assert_eq!(redact_context_text("sensitive data", &[]), "sensitive data");
+    }
+
+    #[test]
+    fn test_redact_context_text_applies_patterns() {
+        let patterns = vec!["TOKEN".to_string()];
+        assert_eq!(redact_context_text("Bearer TOKEN_abc", &patterns), "Bearer ***_abc");
     }
 
     #[test]

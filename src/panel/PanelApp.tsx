@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useReducer } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useDrawerHtml } from "./useDrawerHtml";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
-import { listen } from "@tauri-apps/api/event";
 import {
   Header,
   ContextCard,
@@ -18,23 +16,6 @@ import {
 
 function useAppState() {
   return useReducer(reducer, INITIAL_STATE);
-}
-
-function useAppMode(
-  state: ReturnType<typeof useAppState>[0],
-  drawerHtml: string,
-  drawerError: string | null,
-) {
-  const hasEventContent = state.messages.length > 0 || state.error !== null;
-  const hasDrawerContent = drawerHtml.length > 0 && !hasEventContent;
-
-  return {
-    mode: hasEventContent ? "structured" : hasDrawerContent ? "drawer" : "empty" as const,
-    html: hasDrawerContent ? drawerHtml : "",
-    error: state.error ?? (
-      drawerError ? { code: "DRAWER_ERROR", message: drawerError, recoverable: true } : null
-    ),
-  };
 }
 
 interface SessionData {
@@ -61,8 +42,8 @@ export function PanelApp() {
   const [state, dispatch] = useAppState();
   usePointerEvents(dispatch);
 
-  const { html, drawerPath, error: drawerError } = useDrawerHtml();
-  const { mode, error } = useAppMode(state, html, drawerError);
+  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming" || state.sessionId !== null;
+  const mode = hasContent ? "structured" : "empty" as const;
   const visible = mode !== "empty" || state.status === "error";
 
   // Restore last session on mount so follow-ups work
@@ -92,7 +73,7 @@ export function PanelApp() {
     return () => { cancelled = true; };
   }, []);
 
-  // Esc → toggle mini mode; listen for window-mode events
+  // Esc → toggle mini mode
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -133,6 +114,7 @@ export function PanelApp() {
   );
 
   const canSend = state.status !== "streaming" && state.sessionId !== null && state.provider !== null;
+  const error = state.error;
   const panelState = state.status === "error" ? "error"
     : state.status === "streaming" ? "streaming"
     : state.status === "done" ? "done"
@@ -145,7 +127,7 @@ export function PanelApp() {
       data-panel-state={panelState}
       aria-live="polite"
     >
-      {mode === "empty" ? <EmptyState drawerPath={drawerPath} /> : null}
+      {mode === "empty" ? <EmptyState /> : null}
 
       {mode === "structured" ? (
         <div className="structured-view">
@@ -188,14 +170,6 @@ export function PanelApp() {
 
           <Footer />
         </div>
-      ) : null}
-
-      {mode === "drawer" ? (
-        <div dangerouslySetInnerHTML={{ __html: html }} />
-      ) : null}
-
-      {error && mode !== "structured" && state.status !== "error" ? (
-        <ErrorCard error={error} />
       ) : null}
     </main>
   );
