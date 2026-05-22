@@ -57,6 +57,7 @@ pub struct ErrorPayload {
 
 /// ── Provider trait ───────────────────────────────────────────────────
 
+#[allow(dead_code)]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     fn label(&self) -> &str;
@@ -67,6 +68,7 @@ pub trait Provider: Send + Sync {
 
 /// ── Active request tracking ──────────────────────────────────────────
 
+#[allow(dead_code)]
 pub struct ActiveRequest {
     pub session_id: String,
     pub cancel_flag: Arc<AtomicBool>,
@@ -111,6 +113,7 @@ impl ProviderState {
         }
     }
 
+    #[allow(dead_code)]
     pub fn active_session_id(&self) -> Option<String> {
         self.active
             .lock()
@@ -134,7 +137,6 @@ pub fn detect_providers() -> Vec<ProviderInfo> {
     let candidates: Vec<(&str, &str, bool, bool)> = vec![
         ("opencode", "OpenCode", false, false),
         ("codex", "Codex CLI", false, false),
-        ("claude", "Claude Code", false, true),
     ];
 
     candidates
@@ -175,8 +177,11 @@ pub fn run_provider_with_events(
     session_id: String,
     provider_id: &str,
 ) -> Result<String, AppError> {
+    use std::time::Instant;
+
     let sid = session_id.clone();
     let pid = provider_id.to_string();
+    let started_at = Instant::now();
 
     let start = StartPayload {
         session_id: sid.clone(),
@@ -192,12 +197,13 @@ pub fn run_provider_with_events(
         let _ = app_handle.emit(crate::events::EVENT_PROVIDER_CHUNK, &payload);
     });
 
+    let elapsed = started_at.elapsed().as_secs_f64();
     match &result {
         Ok(output) => {
             let done = DonePayload {
                 session_id: sid.clone(),
                 full_text: output.clone(),
-                elapsed_secs: 0.0,
+                elapsed_secs: elapsed,
             };
             let _ = app_handle.emit(crate::events::EVENT_PROVIDER_DONE, &done);
         }

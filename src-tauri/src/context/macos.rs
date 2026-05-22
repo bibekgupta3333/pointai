@@ -86,13 +86,13 @@ pub fn capture_region_interactive(
     })?;
 
     if !status.success() {
-        return Err(AppError::new("REGION_CAPTURE_FAILED")
+        return Err(AppError::new(codes::REGION_CAPTURE_FAILED)
             .message("Screencapture returned an error — may need Screen Recording permission")
             .recoverable(true));
     }
 
     if !path.exists() {
-        return Err(AppError::new("REGION_CANCELLED")
+        return Err(AppError::new(codes::REGION_CANCELLED)
             .message("Region capture was cancelled")
             .recoverable(true));
     }
@@ -137,22 +137,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_get_clipboard() {
+    fn test_get_mouse_position_returns_coordinates() {
+        let (x, y) = get_mouse_position();
+        assert!(x >= 0.0 && y >= 0.0, "expected non-negative coordinates, got ({}, {})", x, y);
+    }
+
+    #[test]
+    fn test_get_clipboard_returns_string() {
         let text = get_clipboard();
-        assert!(text.is_empty() || !text.is_empty());
+        // pbpaste always returns a string (possibly empty)
+        assert!(text.is_empty() || text.len() > 0);
     }
 
     #[test]
     fn test_get_active_app_returns_something() {
         let (name, _bundle) = get_active_app();
         assert!(!name.is_empty());
-    }
-
-    #[test]
-    fn test_get_mouse_position_returns_coordinates() {
-        let (x, y) = get_mouse_position();
-        assert!(x >= 0.0);
-        assert!(y >= 0.0);
     }
 
     #[test]

@@ -17,6 +17,7 @@ impl StorageLayout {
         }
     }
 
+    #[allow(dead_code)]
     pub fn with_root(root: PathBuf) -> Self {
         Self { root }
     }
@@ -25,10 +26,12 @@ impl StorageLayout {
         &self.root
     }
 
+    #[allow(dead_code)]
     pub fn drawer(&self) -> PathBuf {
         self.root.join("drawer")
     }
 
+    #[allow(dead_code)]
     pub fn drawer_html(&self) -> PathBuf {
         self.drawer().join("drawer.html")
     }

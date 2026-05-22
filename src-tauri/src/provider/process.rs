@@ -4,7 +4,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use std::process::Child;
 
-use crate::error::AppError;
+use crate::error::{AppError, codes};
 
 const POLL_INTERVAL_MS: u64 = 500;
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
@@ -24,7 +24,7 @@ pub fn run_provider(
     let start = Instant::now();
 
     let stdout = child.stdout.take().ok_or_else(|| {
-        AppError::new("PROVIDER_NO_STDOUT")
+        AppError::new(codes::PROVIDER_NO_STDOUT)
             .message("Provider did not provide stdout")
             .recoverable(true)
     })?;
@@ -66,7 +66,7 @@ pub fn run_provider(
         if cancel_flag.load(Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(AppError::new("CANCELLED")
+            return Err(AppError::new(codes::CANCELLED)
                 .message("Request was cancelled by user")
                 .recoverable(true));
         }
@@ -74,7 +74,7 @@ pub fn run_provider(
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(AppError::new("PROVIDER_TIMEOUT")
+            return Err(AppError::new(codes::PROVIDER_TIMEOUT)
                 .message(format!(
                     "Provider did not respond within {}s",
                     timeout.as_secs()

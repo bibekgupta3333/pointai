@@ -194,34 +194,6 @@ pub fn cancel_provider(
     Ok(())
 }
 
-/// ── Prompt builder (inline for M4; extracted to dedicated module in M5) ─
-
-fn build_prompt(session: &Session) -> String {
-    let mut parts = Vec::new();
-
-    parts.push(format!("App: {}", session.context.active_app));
-    parts.push(format!("Cursor: ({}, {})", session.context.cursor_x, session.context.cursor_y));
-
-    if !session.context.selected_text.is_empty() {
-        parts.push(format!("Selected text:\n{}", session.context.selected_text));
-    }
-
-    if let Some(ref region) = session.context.region_path {
-        parts.push(format!("Screenshot: {}", region));
-    }
-
-    for msg in &session.messages {
-        let role = match msg.role {
-            MessageRole::User => "User",
-            MessageRole::Assistant => "Assistant",
-            MessageRole::System => "System",
-        };
-        parts.push(format!("{}: {}", role, msg.content));
-    }
-
-    parts.join("\n\n")
-}
-
 #[tauri::command]
 pub async fn send_message(
     app_handle: tauri::AppHandle,
@@ -259,13 +231,13 @@ pub async fn send_message(
     }
 
     let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
-        AppError::new("UNSUPPORTED_PROVIDER")
+        AppError::new(codes::UNSUPPORTED_PROVIDER)
             .message(format!("Provider '{}' has no adapter in this version", provider_id))
             .recoverable(true)
     })?;
 
     // Build prompt and spawn process
-    let prompt = build_prompt(&session);
+    let prompt = crate::prompt::build_prompt(&session);
     let mut cmd = adapter.build_command(&prompt);
     let child = cmd.spawn().map_err(|e| {
         AppError::new(codes::PROVIDER_SPAWN_FAILED)
@@ -323,71 +295,6 @@ mod tests {
         let version = env!("CARGO_PKG_VERSION");
         assert!(!version.is_empty());
         assert!(storage.root().to_string_lossy().contains(".pointer"));
-    }
-
-    #[test]
-    fn test_build_prompt_includes_context() {
-        let ctx = CapturedContext {
-            mode: CaptureMode::Text,
-            active_app: "Terminal".to_string(),
-            bundle_id: "com.apple.Terminal".to_string(),
-            cursor_x: 100.0,
-            cursor_y: 200.0,
-            selected_text: "error: broke".to_string(),
-            region_path: None,
-            source: session::CaptureSource::Selection,
-            captured_at: now_secs(),
-        };
-
-        let session = Session {
-            id: "test".into(),
-            mode: CaptureMode::Text,
-            provider: "opencode".into(),
-            status: SessionStatus::Active,
-            context: ctx,
-            messages: vec![Message {
-                role: MessageRole::User,
-                content: "explain this".into(),
-                timestamp: now_secs(),
-            }],
-            created_at: now_secs(),
-            updated_at: now_secs(),
-        };
-
-        let prompt = build_prompt(&session);
-        assert!(prompt.contains("explain this"));
-        assert!(prompt.contains("Terminal"));
-        assert!(prompt.contains("error: broke"));
-    }
-
-    #[test]
-    fn test_build_prompt_empty_selection() {
-        let ctx = CapturedContext {
-            mode: CaptureMode::Text,
-            active_app: "Finder".to_string(),
-            bundle_id: "com.apple.Finder".to_string(),
-            cursor_x: 0.0,
-            cursor_y: 0.0,
-            selected_text: String::new(),
-            region_path: None,
-            source: session::CaptureSource::Manual,
-            captured_at: now_secs(),
-        };
-
-        let session = Session {
-            id: "test2".into(),
-            mode: CaptureMode::Text,
-            provider: "opencode".into(),
-            status: SessionStatus::Active,
-            context: ctx,
-            messages: vec![],
-            created_at: now_secs(),
-            updated_at: now_secs(),
-        };
-
-        let prompt = build_prompt(&session);
-        assert!(prompt.contains("Finder"));
-        assert!(!prompt.contains("Selected text:"));
     }
 
     #[test]

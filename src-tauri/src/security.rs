@@ -1,5 +1,6 @@
 use crate::paths::is_pointer_owned_path;
 
+#[allow(dead_code)]
 pub fn is_allowed_path(path: &str) -> bool {
     is_pointer_owned_path(path)
 }
@@ -15,6 +16,7 @@ pub fn redact_sensitive(text: &str, patterns: &[String]) -> String {
     result
 }
 
+#[allow(dead_code)]
 pub fn is_allowed_command(cmd: &str) -> bool {
     let allowed = ["opencode", "codex", "claude"];
     let trimmed = cmd.trim();

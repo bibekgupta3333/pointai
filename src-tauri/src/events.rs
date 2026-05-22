@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 pub const EVENT_STATE: &str = "pointer://state";
 pub const EVENT_CONTEXT_READY: &str = "pointer://context-ready";
 pub const EVENT_PROVIDER_START: &str = "pointer://provider-start";

@@ -52,6 +52,7 @@ impl std::fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
+#[allow(dead_code)]
 pub mod codes {
     pub const STORAGE_SETUP_FAILED: &str = "STORAGE_SETUP_FAILED";
     pub const SETTINGS_LOAD_FAILED: &str = "SETTINGS_LOAD_FAILED";
@@ -62,7 +63,12 @@ pub mod codes {
     pub const SESSION_NOT_FOUND: &str = "SESSION_NOT_FOUND";
     pub const SESSION_SAVE_FAILED: &str = "SESSION_SAVE_FAILED";
     pub const PATH_NOT_ALLOWED: &str = "PATH_NOT_ALLOWED";
+    pub const REGION_CAPTURE_FAILED: &str = "REGION_CAPTURE_FAILED";
+    pub const REGION_CANCELLED: &str = "REGION_CANCELLED";
     pub const PROVIDER_TIMEOUT: &str = "PROVIDER_TIMEOUT";
+    pub const CANCELLED: &str = "CANCELLED";
+    pub const PROVIDER_NO_STDOUT: &str = "PROVIDER_NO_STDOUT";
+    pub const UNSUPPORTED_PROVIDER: &str = "UNSUPPORTED_PROVIDER";
     pub const INTERNAL_ERROR: &str = "INTERNAL_ERROR";
 }
 

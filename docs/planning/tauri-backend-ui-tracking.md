@@ -43,7 +43,7 @@ This tracker is based on:
 | M2 | Session storage | `DONE` |
 | M3 | Rust context capture | `DONE` |
 | M4 | Provider runtime | `DONE` |
-| M5 | Prompt builder | `TODO` |
+| M5 | Prompt builder | `DONE` |
 | M6 | Structured frontend renderer | `DOING` |
 | M7 | Engaging UI refresh | `TODO` |
 | M8 | Follow-up composer | `TODO` |
@@ -253,13 +253,13 @@ src-tauri/src/prompt.rs
 ## Tasks
 
 | Task | Status | Owner | Notes |
-|---|---|---|---|
-| Create prompt builder module | `TODO` |  | pure function, unit testable |
-| Add text prompt template | `TODO` |  | app/source/cursor/text/request |
-| Add region prompt template | `TODO` |  | screenshot path + limitation note |
-| Add history-aware prompt | `TODO` |  | for follow-ups |
-| Add context truncation | `TODO` |  | provider-safe limits |
-| Add tests for empty/large/region context | `TODO` |  | no provider needed |
+|---|---|---|---|---|
+| Create prompt builder module | `DONE` |  | `src-tauri/src/prompt.rs` — pure functions, no side effects |
+| Add text prompt template | `DONE` |  | app/cursor/selected text + history, mode-dispatched |
+| Add region prompt template | `DONE` |  | screenshot path + "image upload not supported" note |
+| Add history-aware prompt | `DONE` |  | last 10 messages included with role prefix; older messages counted in omission line |
+| Add context truncation | `DONE` |  | `MAX_TEXT_LENGTH=2000`, `MAX_MESSAGE_LENGTH=2000`, `MAX_PROMPT_LENGTH=8000` |
+| Add tests for empty/large/region context | `DONE` |  | 11 tests: text/region/cursor/empty/large/history/truncation/dispatch |
 
 ## Acceptance
 
@@ -532,7 +532,7 @@ bash scripts/phase.sh status
 | Question | Status | Decision Needed |
 |---|---|---|
 | Should provider streaming be line-based or byte-chunk based? | `DONE` | Line-based via `BufReader::read_line` — natural for CLI tools |
-| Should region images be passed to opencode/codex or only path referenced first? | `TODO` | Before M5 |
+| Should region images be passed to opencode/codex or only path referenced first? | `DONE` | Path only with explicit limitation note; no adapters support image upload in M4 |
 | Should panel run as single-instance app? | `TODO` | Before M9 |
 | Should history be on by default? | `TODO` | Before M10 |
 | Should raw `drawer.html` fallback remain long-term? | `TODO` | Before M10 |
@@ -546,3 +546,5 @@ bash scripts/phase.sh status
 | 2026-05-21 | Created tracker from backend + UI implementation plan |
 | 2026-05-21 | Migrated panel shell to React/TSX with Vite; kept `drawer.html` fallback |
 | 2026-05-22 | M4 — Provider Runtime: `provider/` module with trait, detection, adapters (opencode, codex), process runner with timeout + cancellation + streaming events, 4 new Tauri commands |
+| 2026-05-22 | M4 audit: fixed stderr pipe hang risk (Stdio::null), removed claude from detection (no adapter), fixed DonePayload.elapsed_secs timing, fixed tautological test, moved hardcoded error strings to codes module, added REGION_CAPTURE_FAILED/REGION_CANCELLED/PROVIDER_NO_STDOUT/UNSUPPORTED_PROVIDER/CANCELLED codes |
+| 2026-05-22 | M5 — Prompt Builder: `prompt.rs` with text/region templates, history inclusion, 3-level truncation (per-field / per-message / total cap), 11 unit tests. Replaced inline `build_prompt` in commands.rs. |

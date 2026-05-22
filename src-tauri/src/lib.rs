@@ -3,6 +3,7 @@ mod context;
 mod error;
 mod events;
 mod paths;
+mod prompt;
 mod provider;
 mod security;
 mod session;

@@ -18,7 +18,7 @@ impl Provider for OpenCodeProvider {
         cmd.arg("run");
         cmd.arg(prompt);
         cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        cmd.stderr(Stdio::null());
         cmd
     }
 

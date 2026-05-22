@@ -18,7 +18,7 @@ impl Provider for CodexProvider {
         cmd.arg("-p");
         cmd.arg(prompt);
         cmd.stdout(Stdio::piped());
-        cmd.stderr(Stdio::piped());
+        cmd.stderr(Stdio::null());
         cmd
     }
 
