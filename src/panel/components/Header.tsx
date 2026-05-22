@@ -3,33 +3,30 @@ import type { SessionStatus } from "../state";
 interface HeaderProps {
   provider: string | null;
   status: SessionStatus;
-  statusText: string;
   onReset?: () => void;
+  onMenu?: () => void;
 }
 
-const STATUS_LABELS: Record<SessionStatus, string> = {
-  idle: "idle",
-  capturing: "capturing",
-  streaming: "streaming",
-  done: "done",
-  error: "error",
-};
-
-export function Header({ provider, status, statusText, onReset }: HeaderProps) {
+export function Header({ provider, status, onReset, onMenu }: HeaderProps) {
   return (
     <div className="panel-header">
       <div className="panel-header__left">
+        <span className="panel-header__glyph" />
         <span className="panel-header__title">Pointer</span>
-        {provider ? <span className="panel-header__provider">{provider}</span> : null}
-        <span className={`panel-header__status panel-header__status--${STATUS_LABELS[status]}`}>
-          {statusText}
-        </span>
+        {provider ? <span className="panel-header__provider">via {provider}</span> : null}
       </div>
-      {onReset && status !== "idle" ? (
-        <button className="panel-header__reset" onClick={onReset} title="Clear conversation">
-          &times;
-        </button>
-      ) : null}
+      <div className="panel-header__right">
+        {onMenu ? (
+          <button className="panel-header__btn" onClick={onMenu} title="Menu" type="button" aria-label="Menu">
+            &#8942;
+          </button>
+        ) : null}
+        {onReset && status !== "idle" ? (
+          <button className="panel-header__btn" onClick={onReset} title="Clear" type="button" aria-label="Clear conversation">
+            &times;
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

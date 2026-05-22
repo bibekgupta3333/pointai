@@ -45,7 +45,7 @@ This tracker is based on:
 | M4 | Provider runtime | `DONE` |
 | M5 | Prompt builder | `DONE` |
 | M6 | Structured frontend renderer | `DONE` |
-| M7 | Engaging UI refresh | `TODO` |
+| M7 | Engaging UI refresh | `DONE` |
 | M8 | Follow-up composer | `TODO` |
 | M9 | Window lifecycle upgrade | `TODO` |
 | M10 | Security hardening | `DOING` |
@@ -321,25 +321,25 @@ Implement the design system from `docs/design/ui`.
 
 | Component | Status | Notes |
 |---|---|---|
-| Panel shell | `TODO` | ambient glass sidecar |
-| Header/provider chip | `TODO` | Pointer + provider/status |
-| Context card | `TODO` | source, app, preview, thumbnail |
-| Status strip | `TODO` | capturing/thinking/ready/error |
-| Conversation area | `TODO` | user/assistant/system messages |
-| Suggested actions | `TODO` | deterministic first |
+| Panel shell | `DONE` | 440px, 75vh max, glass surface, blur+backdrop, state-dependent rim glow (idle/streaming/done/error) via `data-panel-state` |
+| Header/provider chip | `DONE` | Pointer glyph + title + `via opencode` pill + menu/close buttons, <40px height |
+| Context card | `DONE` | App, capture type, timestamp (`ago()`), expandable text preview (3 lines), clipboard fallback, region path |
+| Status strip | `DONE` | Color-coded dot + label, animated pulse for streaming, `role="status" aria-live="polite"` |
+| Conversation area | `DONE` | MessageList + MessageBubble with role labels (You/Pointer/System), streaming cursor |
+| Suggested actions | `DONE` | Chip row, max 4, click dispatches user message, focus-visible styling |
 | Composer | `TODO` | follows in M8 if needed |
-| Error card | `TODO` | recovery actions |
-| Footer/privacy line | `TODO` | local storage/replay hint |
+| Error card | `DONE` | Alert icon + message + Try again/Dismiss action buttons + suggested actions |
+| Footer/privacy line | `DONE` | "Stored locally in ~/.pointer" + "Replay last session" link |
 | Mini mode visual | `TODO` | implemented with M9 backend |
 
 ## Acceptance
 
 User can instantly identify:
 
-1. What was captured.
-2. Which provider is responding.
-3. Whether Pointer is thinking/done/failed.
-4. What to do next.
+1. What was captured. ✅ `ContextCard` with app, capture mode, timestamp, expandable text preview
+2. Which provider is responding. ✅ `Header` shows `via opencode` / `via codex` chip
+3. Whether Pointer is thinking/done/failed. ✅ `StatusStrip` with color-coded animated dot + label; panel rim glow changes per state
+4. What to do next. ✅ `SuggestedActions` chip row after response; `Footer` with replay link
 
 ---
 
@@ -549,3 +549,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M4 audit: fixed stderr pipe hang risk (Stdio::null), removed claude from detection (no adapter), fixed DonePayload.elapsed_secs timing, fixed tautological test, moved hardcoded error strings to codes module, added REGION_CAPTURE_FAILED/REGION_CANCELLED/PROVIDER_NO_STDOUT/UNSUPPORTED_PROVIDER/CANCELLED codes |
 | 2026-05-22 | M5 — Prompt Builder: `prompt.rs` with text/region templates, history inclusion, 3-level truncation (per-field / per-message / total cap), 11 unit tests. Replaced inline `build_prompt` in commands.rs. |
 | 2026-05-22 | M6 — Structured Frontend Renderer: `state.ts` reducer, `usePointerEvents.ts` event listener hook, 6 new components (Header, ContextCard, MessageBubble, MessageList, ErrorCard, EmptyState), dual-mode PanelApp (structured + drawer.html fallback), updated styles |
+| 2026-05-22 | M7 — Engaging UI Refresh: full design system tokens in CSS, 3 new components (StatusStrip, SuggestedActions, Footer), refined Header/ContextCard/ErrorCard to component library spec, panel shell with state-dependent rim glow, 11 design components implemented |
