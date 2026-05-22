@@ -219,3 +219,41 @@ pub fn run_provider_with_events(
 
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_adapter_known() {
+        assert!(get_adapter("opencode").is_some());
+        assert!(get_adapter("codex").is_some());
+    }
+
+    #[test]
+    fn test_get_adapter_unknown() {
+        assert!(get_adapter("nonexistent").is_none());
+    }
+
+    #[test]
+    fn test_detect_providers_returns_list() {
+        let providers = detect_providers();
+        assert!(!providers.is_empty(), "should detect at least opencode or codex");
+        for p in &providers {
+            assert!(!p.id.is_empty());
+            assert!(!p.label.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_detect_binary_finds_echo() {
+        let path = detect_binary("echo");
+        assert!(path.is_some(), "echo should be found via which");
+        assert!(!path.unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_detect_binary_missing() {
+        assert!(detect_binary("nonexistent-command-12345").is_none());
+    }
+}

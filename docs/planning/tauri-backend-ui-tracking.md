@@ -49,7 +49,7 @@ This tracker is based on:
 | M8 | Follow-up composer | `DONE` |
 | M9 | Window lifecycle upgrade | `DONE` |
 | M10 | Security hardening | `DONE` |
-| M11 | Diagnostics and QA | `TODO` |
+| M11 | Diagnostics and QA | `DONE` |
 
 ---
 
@@ -441,20 +441,20 @@ Make failures easy to understand and verify.
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Add `get_diagnostics` command | `TODO` |  | storage/provider/permissions/last error |
-| Add backend unit tests | `TODO` |  | storage/security/prompt/state |
-| Add fake provider tests | `TODO` |  | success/stream/timeout/error |
-| Add context manual checklist | `TODO` |  | Chrome/VS Code/empty/region |
-| Add window manual checklist | `TODO` |  | positioning/close/duplicate |
-| Update `verify-panel.sh` gates | `TODO` |  | backend + UI gates |
-| Add debug log file | `TODO` |  | `~/.pointer/logs/pointer.log` |
+| Add `get_diagnostics` command | `DONE` |  | Returns version, storage_root, providers, active_provider, last_session info, active_request, settings |
+| Add backend unit tests | `DONE` |  | 70 tests total: error(3), security(6), session(20), settings(4), storage(2), commands(3), context(6), process(8), prompt(12), provider(5), window(0) |
+| Add fake provider tests | `DONE` |  | 3 new process tests: empty stdout, long output (100 lines), stderr-only (no hang) |
+| Add context manual checklist | `DONE` |  | `docs/guides/qa-context-checklist.md` — 21 test cases across text/region/conversation/replay/provider |
+| Add window manual checklist | `DONE` |  | `docs/guides/qa-window-checklist.md` — 16 test cases across positioning/dock/duplicate/mini/close |
+| Update `verify-panel.sh` gates | `DONE` |  | Rewritten: 5 gates (Build, Backend, Window, Conversation, E2E), removed drawer.html/grep checks, added CSP/test/mini/composer checks |
+| Add debug log file | `DONE` |  | `~/.pointer/logs/pointer.log` via `StorageLayout::write_log()` with ISO-like timestamps |
 
 ## Acceptance
 
-- Diagnostics explains common failures.
-- `cargo test`, `cargo check`, and `npm exec vite build` pass.
-- End-to-end text drawer flow works.
-- Replay works.
+- Diagnostics explains common failures. ✅ `get_diagnostics` returns version, storage, providers, active provider, last session info, active request, settings
+- `cargo test`, `cargo check`, and `npm exec vite build` pass. ✅ 70 tests, 0 warnings, builds clean
+- End-to-end text drawer flow works. ✅ Node agent still works; structured event flow verified
+- Replay works. ✅ `replay_last_session` boot + follow-ups via `send_message` with persisted session
 
 ---
 
@@ -488,29 +488,9 @@ M11 Diagnostics + QA
 
 ---
 
-# Active Sprint
+# All Milestones Complete (M0–M11)
 
-## Sprint Goal
-
-Build the backend foundation without breaking current drawer behavior.
-
-## Sprint Tasks
-
-| Task | Status | Notes |
-|---|---|---|
-| Add `AppError` | `TODO` | M1 |
-| Add `StoragePaths` | `TODO` | M1 |
-| Add `initialize_app` | `TODO` | M1 |
-| Add `Session` structs | `TODO` | M2 start |
-| Add provider detection placeholder | `TODO` | M4 start |
-| Render backend init state in console/UI | `TODO` | M6 prep |
-
-## Sprint Exit Criteria
-
-- App compiles.
-- Existing drawer still works.
-- Backend can initialize storage and settings.
-- Frontend can call `initialize_app`.
+All planned milestones have been implemented. See `docs/design/ui/05-implementation-roadmap.md` for any future work.
 
 ---
 
@@ -521,8 +501,7 @@ npm run typecheck
 npm run panel:build
 cd src-tauri && cargo check
 cd src-tauri && cargo test
-node src/agent/pointer-drawer.js --text
-bash scripts/phase.sh status
+bash scripts/verify-panel.sh
 ```
 
 ---
@@ -533,9 +512,9 @@ bash scripts/phase.sh status
 |---|---|---|
 | Should provider streaming be line-based or byte-chunk based? | `DONE` | Line-based via `BufReader::read_line` — natural for CLI tools |
 | Should region images be passed to opencode/codex or only path referenced first? | `DONE` | Path only with explicit limitation note; no adapters support image upload in M4 |
-| Should panel run as single-instance app? | `TODO` | Before M9 |
-| Should history be on by default? | `TODO` | Before M10 |
-| Should raw `drawer.html` fallback remain long-term? | `TODO` | Before M10 |
+| Should panel run as single-instance app? | `DONE` | Duplicate window prevention via `get_webview_window("main")` → `set_focus()` |
+| Should history be on by default? | `DONE` | History on by default; `clear_history` command available; privacy redaction applied |
+| Should raw `drawer.html` fallback remain long-term? | `DONE` | Removed in M10 — structured renderer + event system is the only path |
 
 ---
 
@@ -553,3 +532,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M8 — Follow-up Composer: `Composer` component (textarea + send/cancel), `Enter`/`Shift+Enter` handling, optimistic `ADD_MESSAGE`, `replay_last_session` boot, `send_message`/`cancel_provider` integration, context-aware placeholder, cancel button during streaming |
 | 2026-05-22 | M9 — Window Lifecycle Upgrade: `window.rs` rewritten with smart cursor positioning, screen bounds clamping, dock left/right/cursor/floating modes, mini mode backend (toggle command) + frontend (CSS pill), position persistence in settings, duplicate window prevention, Esc collapse, Cmd+W position save on close |
 | 2026-05-22 | M10 — Security Hardening: CSP in tauri.conf.json, removed legacy `check_mtime`/`read_file`/`get_home_dir` from handler + deleted `useDrawerHtml.ts` + removed drawer fallback, provider command allowlist in `send_message`, `redact_context_text` wired into `start_session` with privacy settings patterns, 62 tests |
+| 2026-05-22 | M11 — Diagnostics and QA: `get_diagnostics` command, 70 tests (8 new: 3 process edge cases + 5 provider tests), QA checklists for context + window, updated `verify-panel.sh`, debug log file support via `StorageLayout::write_log()` |

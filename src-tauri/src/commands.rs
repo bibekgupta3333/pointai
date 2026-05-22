@@ -180,6 +180,47 @@ pub fn get_cursor_position_cmd() -> Result<(f64, f64), AppError> {
     Ok(get_mouse_position())
 }
 
+/// ── Diagnostics ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnostics {
+    pub version: String,
+    pub storage_root: String,
+    pub available_providers: Vec<provider::ProviderInfo>,
+    pub active_provider: String,
+    pub last_session_id: Option<String>,
+    pub last_session_status: Option<String>,
+    pub last_session_message_count: Option<usize>,
+    pub active_request_session: Option<String>,
+    pub app_settings: AppSettings,
+}
+
+#[tauri::command]
+pub fn get_diagnostics(
+    state: tauri::State<'_, provider::ProviderState>,
+) -> Result<Diagnostics, AppError> {
+    let storage = StorageLayout::new();
+    let settings = AppSettings::load(&storage)?;
+
+    let last_session = session::load_last_session(&storage).ok();
+    let last_session_id = last_session.as_ref().map(|s| s.id.clone());
+    let last_session_status = last_session.as_ref().map(|s| format!("{:?}", s.status));
+    let last_session_message_count = last_session.as_ref().map(|s| s.messages.len());
+
+    Ok(Diagnostics {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        storage_root: storage.root().to_string_lossy().to_string(),
+        available_providers: provider::detect_providers(),
+        active_provider: settings.active_provider.clone(),
+        last_session_id,
+        last_session_status,
+        last_session_message_count,
+        active_request_session: state.active_session_id(),
+        app_settings: settings,
+    })
+}
+
 /// ── Provider commands ────────────────────────────────────────────────
 
 #[tauri::command]

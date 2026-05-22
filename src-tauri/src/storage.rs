@@ -4,6 +4,15 @@ const POINTER_DIR: &str = ".pointer";
 
 const SUBDIRS: &[&str] = &["drawer", "sessions", "captures", "logs"];
 
+#[allow(dead_code)]
+fn chrono_for_log() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("ts={}", secs)
+}
+
 #[derive(Debug, Clone)]
 pub struct StorageLayout {
     root: PathBuf,
@@ -58,6 +67,27 @@ impl StorageLayout {
 
     pub fn settings(&self) -> PathBuf {
         self.root.join("settings.json")
+    }
+
+    #[allow(dead_code)]
+    pub fn log_file(&self) -> PathBuf {
+        self.logs().join("pointer.log")
+    }
+
+    /// Append a line to the debug log file.
+    #[allow(dead_code)]
+    pub fn write_log(&self, line: &str) {
+        let path = self.log_file();
+        let entry = format!("[{}] {}\n", chrono_for_log(), line);
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|f| {
+                use std::io::Write;
+                let mut w = std::io::BufWriter::new(f);
+                w.write_all(entry.as_bytes())
+            });
     }
 
     pub fn ensure_dirs(&self) -> Result<(), std::io::Error> {

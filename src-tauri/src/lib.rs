@@ -13,8 +13,8 @@ mod window;
 
 use commands::{
     cancel_provider, capture_context, capture_region, clear_history, get_cursor_position_cmd,
-    get_provider_status, initialize_app, list_sessions, redact_text, replay_last_session,
-    send_message, set_provider, start_session,
+    get_diagnostics, get_provider_status, initialize_app, list_sessions, redact_text,
+    replay_last_session, send_message, set_provider, start_session,
 };
 use window::{
     create_main_window, get_screen_size_cmd, get_window_position, set_window_position, toggle_mini,
@@ -43,6 +43,7 @@ pub fn run() {
             capture_context,
             capture_region,
             get_cursor_position_cmd,
+            get_diagnostics,
             get_provider_status,
             set_provider,
             send_message,

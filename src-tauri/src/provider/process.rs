@@ -187,4 +187,58 @@ mod tests {
         assert!(output.contains("line3"));
         assert!(chunks.len() >= 3, "expected >= 3 chunks, got {}", chunks.len());
     }
+
+    #[test]
+    fn test_empty_stdout() {
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        let child = Command::new("printf")
+            .arg("")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("printf must exist");
+
+        let result = run_provider(child, cancel, Some(5), &mut |_| {});
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), "");
+    }
+
+    #[test]
+    fn test_long_output_does_not_deadlock() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut total = 0usize;
+
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg("for i in $(seq 1 100); do echo 'line with some content to fill buffer'; done")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("sh must exist");
+
+        let result = run_provider(child, cancel, Some(10), &mut |c| {
+            total += c.len();
+        });
+        assert!(result.is_ok());
+        assert!(total > 0, "expected some output from 100 lines");
+    }
+
+    #[test]
+    fn test_stderr_only_does_not_hang() {
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        let child = Command::new("sh")
+            .arg("-c")
+            .arg("echo 'error msg' >&2")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("sh must exist");
+
+        let result = run_provider(child, cancel, Some(5), &mut |_| {});
+        assert!(result.is_ok());
+        // stdout is empty but that's fine — process exits cleanly
+        assert_eq!(result.unwrap(), "");
+    }
 }
