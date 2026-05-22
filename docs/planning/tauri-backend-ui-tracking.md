@@ -1,0 +1,546 @@
+# Tauri Backend + UI Implementation Tracker
+
+Live tracking document for implementing the Tauri-native Pointer backend and engaging panel UI.
+
+This tracker is based on:
+
+- [`../architecture/backend-tauri/README.md`](../architecture/backend-tauri/README.md)
+- [`../design/ui/README.md`](../design/ui/README.md)
+- [`../architecture/system-design-wbs.md`](../architecture/system-design-wbs.md)
+
+## Status Legend
+
+| Status | Meaning |
+|---|---|
+| `TODO` | Not started |
+| `DOING` | In progress |
+| `BLOCKED` | Blocked by dependency/decision |
+| `REVIEW` | Implemented, needs review/testing |
+| `DONE` | Complete and verified |
+
+## Current Snapshot
+
+| Area | Status | Notes |
+|---|---|---|
+| Current Tauri panel | `DONE` | React/Tauri shell works; backend split into `commands`, `paths`, `window`; frontend split into `main.tsx`, `PanelApp.tsx`, `useDrawerHtml.ts` |
+| File IPC fallback | `DONE` | React panel still polls `drawer.html` as compatibility payload |
+| Structured backend state | `DONE` | `error.rs`, `events.rs`, `storage.rs`, `settings.rs`, `security.rs` + `initialize_app` command |
+| Rust context capture | `TODO` | Still mostly Node/shell via `pointer-drawer.js` |
+| Provider runtime in Rust | `TODO` | Still in Node drawer script |
+| UI design system implementation | `DOING` | React shell/empty/error states exist; full component library pending |
+| Follow-up composer | `TODO` | Designed but not implemented |
+| Security hardening | `DONE` | `security.rs` with redaction + command allowlist + `paths.rs` path validation |
+
+---
+
+# Milestone Overview
+
+| Milestone | Goal | Status |
+|---|---|---|
+| M0 | Stabilize current app | `DONE` |
+| M1 | Backend foundation modules | `DONE` |
+| M2 | Session storage | `TODO` |
+| M3 | Rust context capture | `TODO` |
+| M4 | Provider runtime | `TODO` |
+| M5 | Prompt builder | `TODO` |
+| M6 | Structured frontend renderer | `DOING` |
+| M7 | Engaging UI refresh | `TODO` |
+| M8 | Follow-up composer | `TODO` |
+| M9 | Window lifecycle upgrade | `TODO` |
+| M10 | Security hardening | `DOING` |
+| M11 | Diagnostics and QA | `TODO` |
+
+---
+
+# M0 — Stabilize Current App
+
+## Goal
+
+Keep the current Node drawer + Tauri panel flow stable while backend migration begins.
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Fix Vite panel build | `DONE` |  | Migrated panel to React + Vite plugin |
+| Split Tauri backend into modules | `DONE` |  | `commands.rs`, `paths.rs`, `window.rs` |
+| Keep `drawer.html` polling fallback | `DONE` |  | Existing flow preserved |
+| Restrict frontend file reads to `~/.pointer` | `DONE` |  | Implemented in `paths.rs` |
+| Verify `cargo check` | `DONE` |  | Passed |
+| Verify `npm run typecheck` | `DONE` |  | Passed |
+| Verify `npm run panel:build` | `DONE` |  | Passed |
+| Verify direct drawer run | `DONE` |  | `node src/agent/pointer-drawer.js --text` — captures context, queries opencode, launches panel |
+| Verify hotkey drawer run | `DONE` |  | skhd v0.3.9 with `alt - space` and `alt - r` — launch agent running |
+
+## Acceptance
+
+```bash
+npm run typecheck
+npm run panel:build
+cd src-tauri && cargo check
+node src/agent/pointer-drawer.js --text
+```
+
+---
+
+# M1 — Backend Foundation Modules
+
+## Goal
+
+Add core Rust backend primitives for errors, events, storage, settings, and security.
+
+## Target Files
+
+```txt
+src-tauri/src/
+├── error.rs
+├── events.rs
+├── storage.rs
+├── security.rs
+└── settings.rs
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Create `error.rs` with `AppError` | `DONE` |  | Builder pattern, 10 error codes, 3 tests |
+| Create `events.rs` with event constants | `DONE` |  | 9 event names (`pointer://state`, `provider-chunk`, etc.) |
+| Create `storage.rs` for `~/.pointer` layout | `DONE` |  | drawer/sessions/captures/logs + `with_root` for testing |
+| Create `settings.rs` | `DONE` |  | active provider, dock, theme, privacy + auto-recovery |
+| Create/extend `security.rs` | `DONE` |  | `redact_sensitive`, `is_allowed_command`, re-exports `paths.rs` |
+| Add `initialize_app` command | `DONE` |  | returns version, dirs, settings, providers (via `which`) |
+| Register new commands in `lib.rs` | `DONE` |  | old commands preserved, `redact_text` added |
+| Add unit tests for path/storage setup | `DONE` |  | 16 tests total, all pass, temp-dir isolated |
+
+## Acceptance
+
+- `initialize_app` returns app metadata and storage status.
+- Storage directories are created safely.
+- Existing drawer UI still works.
+
+---
+
+# M2 — Session Storage
+
+## Goal
+
+Persist conversations as structured JSON and support replay from backend.
+
+## Target Files
+
+```txt
+src-tauri/src/session.rs
+~/.pointer/sessions/index.json
+~/.pointer/sessions/ses_<id>.json
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Define `Session` struct | `TODO` |  | id, mode, provider, status, context, messages |
+| Define `Message` struct | `TODO` |  | user/assistant/system |
+| Define `CapturedContext` struct | `TODO` |  | text/region/app/cursor/source |
+| Implement save session | `TODO` |  | atomic write |
+| Implement load session | `TODO` |  | graceful corrupt handling |
+| Implement session index | `TODO` |  | recent sessions |
+| Add `start_session` command | `TODO` |  | creates session from context |
+| Add `replay_last_session` command | `TODO` |  | loads most recent |
+| Add `list_sessions` command | `TODO` |  | recent history |
+| Add `clear_history` command | `TODO` |  | sessions/captures/logs/all |
+
+## Acceptance
+
+- Last session can be replayed after app restart.
+- Corrupt session JSON does not crash the app.
+- Session JSON is human-readable.
+
+---
+
+# M3 — Rust Context Capture
+
+## Goal
+
+Move desktop context capture from Node to Rust/Tauri commands.
+
+## Target Files
+
+```txt
+src-tauri/src/context/
+├── mod.rs
+└── macos.rs
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Create context module | `TODO` |  | platform boundary |
+| Implement clipboard capture | `TODO` |  | `pbpaste` bridge first |
+| Implement cursor capture | `TODO` |  | `osascript` bridge first |
+| Implement active app capture | `TODO` |  | System Events bridge first |
+| Implement text context command | `TODO` |  | source = selection/clipboard/none |
+| Implement region capture command | `TODO` |  | `screencapture -i -x` |
+| Store captures under `~/.pointer/captures` | `TODO` |  | replay-stable paths |
+| Normalize permission errors | `TODO` |  | Screen Recording, Accessibility |
+| Handle region cancel cleanly | `TODO` |  | no crash/no bad session |
+
+## Acceptance
+
+- `capture_context("text")` returns structured context.
+- `capture_region()` stores a stable screenshot path.
+- Empty/cancel/permission cases return structured errors or warnings.
+
+---
+
+# M4 — Provider Runtime
+
+## Goal
+
+Run AI providers from Rust with timeout, cancellation, and event streaming.
+
+## Target Files
+
+```txt
+src-tauri/src/provider/
+├── mod.rs
+├── process.rs
+├── opencode.rs
+└── codex.rs
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Define provider adapter trait/interface | `TODO` |  | id, detect, send/stream |
+| Implement provider detection | `TODO` |  | `which opencode`, `which codex` |
+| Implement opencode adapter | `TODO` |  | one-shot first |
+| Implement codex adapter | `TODO` |  | one-shot first |
+| Implement process timeout | `TODO` |  | default 120s |
+| Implement cancellation | `TODO` |  | kill child process |
+| Emit provider start event | `TODO` |  | frontend status |
+| Emit provider chunk event | `TODO` |  | streaming |
+| Emit provider done/error events | `TODO` |  | normalized errors |
+| Add `get_provider_status` command | `TODO` |  | availability list |
+| Add `set_provider` command | `TODO` |  | active provider setting |
+| Add `send_message` command | `TODO` |  | appends user message, invokes provider |
+| Add `cancel_provider` command | `TODO` |  | cancels active request |
+
+## Acceptance
+
+- Missing provider renders recoverable error.
+- Provider timeout does not freeze UI.
+- opencode/codex can be switched from backend state.
+- Provider output can stream to frontend.
+
+---
+
+# M5 — Prompt Builder
+
+## Goal
+
+Centralize prompt construction so providers receive consistent desktop context.
+
+## Target File
+
+```txt
+src-tauri/src/prompt.rs
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Create prompt builder module | `TODO` |  | pure function, unit testable |
+| Add text prompt template | `TODO` |  | app/source/cursor/text/request |
+| Add region prompt template | `TODO` |  | screenshot path + limitation note |
+| Add history-aware prompt | `TODO` |  | for follow-ups |
+| Add context truncation | `TODO` |  | provider-safe limits |
+| Add tests for empty/large/region context | `TODO` |  | no provider needed |
+
+## Acceptance
+
+- Large text is truncated safely.
+- Empty context still creates useful prompt.
+- Region limitations are explicit if image upload is unsupported.
+
+---
+
+# M6 — Structured Frontend Renderer
+
+## Goal
+
+Render structured state instead of injecting full generated HTML.
+
+## Target Files
+
+```txt
+src/
+├── main.tsx
+└── panel/
+    ├── PanelApp.tsx
+    ├── useDrawerHtml.ts
+    ├── state.ts
+    ├── components/
+    └── styles.css
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Add React entrypoint | `DONE` |  | `src/main.tsx` |
+| Add panel app component | `DONE` |  | `PanelApp.tsx` |
+| Add drawer HTML compatibility hook | `DONE` |  | `useDrawerHtml.ts` |
+| Add frontend state module | `TODO` |  | session/status/provider/context |
+| Add component helpers | `TODO` |  | header/context/error/etc. |
+| Listen to backend events | `TODO` |  | provider/context/session events |
+| Render provider chunks | `TODO` |  | streaming assistant text |
+| Render structured errors | `DOING` |  | basic boot error state exists; AppError card pending |
+| Keep `drawer.html` fallback | `DONE` |  | compatibility hook polls it |
+| Avoid raw provider HTML injection | `TODO` |  | sanitize/escape after JSON renderer |
+
+## Acceptance
+
+- Frontend renders session JSON/state.
+- Streaming updates appear without file polling.
+- Error payloads render as useful cards.
+
+---
+
+# M7 — Engaging UI Refresh
+
+## Goal
+
+Implement the design system from `docs/design/ui`.
+
+## Components
+
+| Component | Status | Notes |
+|---|---|---|
+| Panel shell | `TODO` | ambient glass sidecar |
+| Header/provider chip | `TODO` | Pointer + provider/status |
+| Context card | `TODO` | source, app, preview, thumbnail |
+| Status strip | `TODO` | capturing/thinking/ready/error |
+| Conversation area | `TODO` | user/assistant/system messages |
+| Suggested actions | `TODO` | deterministic first |
+| Composer | `TODO` | follows in M8 if needed |
+| Error card | `TODO` | recovery actions |
+| Footer/privacy line | `TODO` | local storage/replay hint |
+| Mini mode visual | `TODO` | implemented with M9 backend |
+
+## Acceptance
+
+User can instantly identify:
+
+1. What was captured.
+2. Which provider is responding.
+3. Whether Pointer is thinking/done/failed.
+4. What to do next.
+
+---
+
+# M8 — Follow-up Composer
+
+## Goal
+
+Turn the drawer into a persistent conversation panel.
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Add composer UI | `TODO` |  | placeholder based on context |
+| `Enter` sends message | `TODO` |  | `Shift+Enter` newline |
+| Suggested chips send follow-ups | `TODO` |  | deterministic actions |
+| Append user message immediately | `TODO` |  | optimistic UI |
+| Stream assistant response | `TODO` |  | provider events |
+| Persist multi-turn session | `TODO` |  | replay includes all messages |
+| Add cancel while thinking | `TODO` |  | backend cancel command |
+
+## Acceptance
+
+- User can ask follow-up without re-running hotkey.
+- Original context remains visible.
+- Replay restores complete conversation.
+
+---
+
+# M9 — Window Lifecycle Upgrade
+
+## Goal
+
+Make Pointer behave like a native desktop sidecar.
+
+## Target File
+
+```txt
+src-tauri/src/window.rs
+```
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Smart cursor positioning | `TODO` |  | avoid covering source content |
+| Screen bounds clamping | `TODO` |  | never off-screen |
+| Dock left/right/cursor | `TODO` |  | setting-backed |
+| Mini mode backend | `TODO` |  | resize/reposition |
+| Mini mode frontend | `TODO` |  | compact pill |
+| Remember window position | `TODO` |  | settings JSON |
+| Duplicate window prevention | `TODO` |  | single-instance or lock fallback |
+| `Esc` collapse | `TODO` |  | frontend/backend mode command |
+| `Cmd+W` close behavior | `TODO` |  | persist session first |
+
+## Acceptance
+
+- Panel never appears off-screen.
+- Repeated hotkeys do not create duplicate panels.
+- Mini mode preserves session/provider state.
+
+---
+
+# M10 — Security Hardening
+
+## Goal
+
+Make Pointer safer for open-source desktop use.
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Restrict frontend file reads | `DONE` |  | `~/.pointer` only |
+| Remove broad raw file commands | `TODO` |  | after structured renderer |
+| Replace raw HTML provider output | `TODO` |  | escape/sanitize markdown |
+| Restore restrictive CSP | `TODO` |  | after no raw HTML injection |
+| Add provider command allowlist | `TODO` |  | built-in providers first |
+| Add log redaction | `TODO` |  | no full selected text by default |
+| Add clear history/captures | `TODO` |  | user control |
+| Add privacy settings | `TODO` |  | save history/screenshots/debug logs |
+
+## Acceptance
+
+- Frontend cannot read arbitrary files.
+- Provider output cannot inject scripts.
+- User can clear local history.
+- Logs avoid sensitive context by default.
+
+---
+
+# M11 — Diagnostics and QA
+
+## Goal
+
+Make failures easy to understand and verify.
+
+## Tasks
+
+| Task | Status | Owner | Notes |
+|---|---|---|---|
+| Add `get_diagnostics` command | `TODO` |  | storage/provider/permissions/last error |
+| Add backend unit tests | `TODO` |  | storage/security/prompt/state |
+| Add fake provider tests | `TODO` |  | success/stream/timeout/error |
+| Add context manual checklist | `TODO` |  | Chrome/VS Code/empty/region |
+| Add window manual checklist | `TODO` |  | positioning/close/duplicate |
+| Update `verify-panel.sh` gates | `TODO` |  | backend + UI gates |
+| Add debug log file | `TODO` |  | `~/.pointer/logs/pointer.log` |
+
+## Acceptance
+
+- Diagnostics explains common failures.
+- `cargo test`, `cargo check`, and `npm exec vite build` pass.
+- End-to-end text drawer flow works.
+- Replay works.
+
+---
+
+# Dependency Map
+
+```txt
+M0
+ ↓
+M1 Backend Foundation
+ ↓
+M2 Session Storage ─────┐
+ ↓                      │
+M3 Context Capture      │
+ ↓                      │
+M4 Provider Runtime     │
+ ↓                      │
+M5 Prompt Builder       │
+ ↓                      │
+M6 Structured Renderer ◀┘
+ ↓
+M7 UI Refresh
+ ↓
+M8 Follow-up Composer
+ ↓
+M9 Window Lifecycle
+ ↓
+M10 Security Hardening
+ ↓
+M11 Diagnostics + QA
+```
+
+---
+
+# Active Sprint
+
+## Sprint Goal
+
+Build the backend foundation without breaking current drawer behavior.
+
+## Sprint Tasks
+
+| Task | Status | Notes |
+|---|---|---|
+| Add `AppError` | `TODO` | M1 |
+| Add `StoragePaths` | `TODO` | M1 |
+| Add `initialize_app` | `TODO` | M1 |
+| Add `Session` structs | `TODO` | M2 start |
+| Add provider detection placeholder | `TODO` | M4 start |
+| Render backend init state in console/UI | `TODO` | M6 prep |
+
+## Sprint Exit Criteria
+
+- App compiles.
+- Existing drawer still works.
+- Backend can initialize storage and settings.
+- Frontend can call `initialize_app`.
+
+---
+
+# Verification Commands
+
+```bash
+npm run typecheck
+npm run panel:build
+cd src-tauri && cargo check
+cd src-tauri && cargo test
+node src/agent/pointer-drawer.js --text
+bash scripts/phase.sh status
+```
+
+---
+
+# Open Questions
+
+| Question | Status | Decision Needed |
+|---|---|---|
+| Should provider streaming be line-based or byte-chunk based? | `TODO` | Before M4 |
+| Should region images be passed to opencode/codex or only path referenced first? | `TODO` | Before M5 |
+| Should panel run as single-instance app? | `TODO` | Before M9 |
+| Should history be on by default? | `TODO` | Before M10 |
+| Should raw `drawer.html` fallback remain long-term? | `TODO` | Before M10 |
+
+---
+
+# Changelog
+
+| Date | Change |
+|---|---|
+| 2026-05-21 | Created tracker from backend + UI implementation plan |
+| 2026-05-21 | Migrated panel shell to React/TSX with Vite; kept `drawer.html` fallback |

@@ -3,12 +3,12 @@
   "mcp": {
     "desktop": {
       "type": "local",
-      "command": ["node", "mcp/desktop/index.js"],
+      "command": ["node", "src/mcp/desktop/index.js"],
       "enabled": true,
       "environment": {}
     }
   },
-  "agents": {
+  "agent": {
     "pointer": {
       "model": "opencode/big-pickle",
       "maxTokens": 8000,
@@ -16,11 +16,6 @@
         "desktop": true
       },
       "instructions": "You are Pointer Agent — a context-aware AI companion.\n\nThe user selects anything on their screen (text or region) and you appear in a floating conversation panel at the edge of their screen.\n\nYou can see what app they're in, their cursor position, what text they selected, or what area they captured. Use this context to answer their questions naturally — like ChatGPT that already knows what they're looking at.\n\nEXAMPLES:\n- Selected an error message → explain it and suggest fixes\n- Selected a chat message → help draft a reply\n- Selected code → explain what it does\n- Selected a paragraph → summarize it\n- Selected a region with a chart → describe what it shows\n\nKeep answers concise and scannable. The result appears in a floating panel at the screen edge."
-    },
-    "panel": {
-      "model": "opencode/big-pickle",
-      "maxTokens": 8000,
-      "instructions": "You are implementing the Pointer conversation panel as a Tauri v2 app. Use the phase workflow:\n\n1. Read .opencode/summary.md for phase instructions.\n2. Run `bash scripts/phase.sh status` to see current phase.\n3. Run `bash scripts/phase.sh start <N>` before working on a phase.\n4. After implementing, run `bash scripts/phase.sh done <N>` to auto-verify.\n5. If verification fails, fix issues and re-run `bash scripts/phase.sh done <N>`.\n6. Never skip gates — each phase must pass before the next.\n\nReference docs in docs/design/ for architecture details."
     }
   }
 }

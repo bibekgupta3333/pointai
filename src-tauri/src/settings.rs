@@ -1,0 +1,164 @@
+use serde::{Deserialize, Serialize};
+
+use crate::error::{AppError, codes};
+use crate::storage::StorageLayout;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub active_provider: String,
+    pub dock: DockMode,
+    pub theme: Theme,
+    pub privacy: PrivacySettings,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            active_provider: "opencode".to_string(),
+            dock: DockMode::Cursor,
+            theme: Theme::Dark,
+            privacy: PrivacySettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DockMode {
+    Cursor,
+    Left,
+    Right,
+    Floating,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacySettings {
+    pub log_captures: bool,
+    pub redact_patterns: Vec<String>,
+    pub block_apps: Vec<String>,
+}
+
+impl Default for PrivacySettings {
+    fn default() -> Self {
+        Self {
+            log_captures: true,
+            redact_patterns: vec![
+                "API_KEY".to_string(),
+                "SECRET".to_string(),
+                "PASSWORD".to_string(),
+                "TOKEN".to_string(),
+            ],
+            block_apps: vec![],
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn load(storage: &StorageLayout) -> Result<Self, AppError> {
+        let path = storage.settings();
+        if !path.exists() {
+            let settings = Self::default();
+            settings.save(storage)?;
+            return Ok(settings);
+        }
+        let content = std::fs::read_to_string(&path).map_err(|e| {
+            AppError::new(codes::SETTINGS_LOAD_FAILED)
+                .message("Failed to read settings file")
+                .recoverable(true)
+                .debug(format!("read {:?}: {}", path, e))
+        })?;
+        match serde_json::from_str::<Self>(&content) {
+            Ok(s) => Ok(s),
+            Err(_) => {
+                let settings = Self::default();
+                settings.save(storage)?;
+                Ok(settings)
+            }
+        }
+    }
+
+    pub fn save(&self, storage: &StorageLayout) -> Result<(), AppError> {
+        let path = storage.settings();
+        let content = serde_json::to_string_pretty(self).map_err(|e| {
+            AppError::new("SETTINGS_SERIALIZE_FAILED")
+                .message("Failed to serialize settings")
+                .debug(e.to_string())
+        })?;
+        std::fs::write(&path, content).map_err(|e| {
+            AppError::new(codes::SETTINGS_SAVE_FAILED)
+                .message("Failed to write settings file")
+                .recoverable(true)
+                .debug(format!("write {:?}: {}", path, e))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn test_storage() -> (StorageLayout, PathBuf) {
+        let tmp = std::env::temp_dir().join(format!("pointer-settings-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let storage = StorageLayout::with_root(tmp.clone());
+        storage.ensure_dirs().unwrap();
+        (storage, tmp)
+    }
+
+    #[test]
+    fn test_settings_defaults() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.active_provider, "opencode");
+        assert!(matches!(settings.dock, DockMode::Cursor));
+        assert!(matches!(settings.theme, Theme::Dark));
+    }
+
+    #[test]
+    fn test_settings_roundtrip() {
+        let (storage, tmp) = test_storage();
+
+        let original = AppSettings::default();
+        original.save(&storage).unwrap();
+
+        let loaded = AppSettings::load(&storage).unwrap();
+        assert_eq!(loaded.active_provider, original.active_provider);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_settings_creates_default_on_missing() {
+        let (storage, tmp) = test_storage();
+        let settings_path = storage.settings();
+        let _ = fs::remove_file(&settings_path);
+
+        let loaded = AppSettings::load(&storage).unwrap();
+        assert_eq!(loaded.active_provider, "opencode");
+        assert!(settings_path.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_settings_recovers_corrupt() {
+        let (storage, tmp) = test_storage();
+        fs::write(&storage.settings(), "not valid json").unwrap();
+
+        let loaded = AppSettings::load(&storage).unwrap();
+        assert_eq!(loaded.active_provider, "opencode");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

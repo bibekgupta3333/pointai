@@ -1,0 +1,106 @@
+use std::path::PathBuf;
+
+const POINTER_DIR: &str = ".pointer";
+
+const SUBDIRS: &[&str] = &["drawer", "sessions", "captures", "logs"];
+
+#[derive(Debug, Clone)]
+pub struct StorageLayout {
+    root: PathBuf,
+}
+
+impl StorageLayout {
+    pub fn new() -> Self {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/guest".to_string());
+        Self {
+            root: PathBuf::from(home).join(POINTER_DIR),
+        }
+    }
+
+    pub fn with_root(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn root(&self) -> &PathBuf {
+        &self.root
+    }
+
+    pub fn drawer(&self) -> PathBuf {
+        self.root.join("drawer")
+    }
+
+    pub fn drawer_html(&self) -> PathBuf {
+        self.drawer().join("drawer.html")
+    }
+
+    pub fn sessions(&self) -> PathBuf {
+        self.root.join("sessions")
+    }
+
+    pub fn session_index(&self) -> PathBuf {
+        self.sessions().join("index.json")
+    }
+
+    pub fn session_file(&self, id: &str) -> PathBuf {
+        self.sessions().join(format!("ses_{}.json", id))
+    }
+
+    pub fn captures(&self) -> PathBuf {
+        self.root.join("captures")
+    }
+
+    pub fn logs(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
+    pub fn settings(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+
+    pub fn ensure_dirs(&self) -> Result<(), std::io::Error> {
+        for sub in SUBDIRS {
+            std::fs::create_dir_all(self.root.join(sub))?;
+        }
+        Ok(())
+    }
+}
+
+impl Default for StorageLayout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_storage_paths() {
+        let s = StorageLayout::new();
+        assert!(s.root().ends_with(".pointer"));
+        assert!(s.drawer().ends_with("drawer"));
+        assert!(s.drawer_html().ends_with("drawer.html"));
+        assert!(s.sessions().ends_with("sessions"));
+        assert!(s.captures().ends_with("captures"));
+        assert!(s.logs().ends_with("logs"));
+        assert!(s.settings().ends_with("settings.json"));
+    }
+
+    #[test]
+    fn test_ensure_dirs_creates_all() {
+        let tmp = std::env::temp_dir().join(format!("pointer-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let s = StorageLayout::with_root(tmp.clone());
+        s.ensure_dirs().expect("ensure_dirs should succeed");
+
+        assert!(tmp.join("drawer").is_dir());
+        assert!(tmp.join("sessions").is_dir());
+        assert!(tmp.join("captures").is_dir());
+        assert!(tmp.join("logs").is_dir());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

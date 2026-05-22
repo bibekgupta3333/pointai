@@ -1,16 +1,13 @@
 #!/bin/bash
 # install-hotkeys.sh
-# Installs all Pointer Agent macOS Services for hotkey activation.
+# Installs Pointer's two recommended macOS Services for hotkey activation.
 #
-# Services installed:
-#   1. Drawer Text      — selected text → opencode → floating drawer at cursor
-#   2. Drawer Region    — drag area → opencode → floating drawer with image
-#   3. Ask Pointer      — explains selected text (terminal)
-#   4. Explain Region   — analyzes a screen area by dragging (terminal)
-#   5. Quick Capture    — drag to capture region silently (terminal)
-#   6. Replay Drawer    — re-open the last drawer result
+# Recommended shortcuts:
+#   Ask Pointer      — Option+Space  (selected text/clipboard → drawer)
+#   Capture Region   — Option+R      (drag region → drawer)
 #
-# After install, assign keyboard shortcuts in System Settings.
+# After install, assign keyboard shortcuts in System Settings if you are not
+# using skhd. scripts/install.sh configures skhd automatically.
 
 set -e
 
@@ -60,6 +57,7 @@ install_service() {
 	<key>CFBundleVersion</key>
 	<string>1</string>
 </dict>
+</plist>
 PLIST
 
   cat > "$dir/document.wflow" << WFLOW
@@ -121,95 +119,45 @@ PLIST
 	<key>validated</key>
 	<true/>
 </dict>
+</plist>
 WFLOW
 
   echo "  ✓ Installed: $menu_title"
 }
 
 echo ""
-echo "  Pointer Agent — macOS Hotkey Service Installer"
+echo "  Pointer — macOS Hotkey Service Installer"
 echo "  ──────────────────────────────────────────────────"
 echo ""
 
-# ── Service 1: Drawer Text (selected text → floating drawer) ────────
 install_service \
-  "PointerDrawerText" \
-  "Pointer Drawer" \
+  "PointerAsk" \
+  "Ask Pointer" \
   "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-drawer.js --text && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.drawertext"
+  "cd \"$POINTER_DIR\" && node src/agent/pointer-drawer.js --text > /tmp/pointer-ask.log 2>&1 &" \
+  "com.pointer.ask"
 
-# ── Service 2: Drawer Region (drag area → floating drawer) ──────────
 install_service \
-  "PointerDrawerRegion" \
-  "Pointer Drawer Region" \
+  "PointerCaptureRegion" \
+  "Capture Region with Pointer" \
   "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-drawer.js --region && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.drawerregion"
+  "cd \"$POINTER_DIR\" && node src/agent/pointer-drawer.js --region > /tmp/pointer-region.log 2>&1 &" \
+  "com.pointer.capture-region"
 
-# ── Service 3: Drawer with Codex ─────────────────────────────────────
-install_service \
-  "PointerDrawerCodex" \
-  "Pointer Drawer (Codex)" \
-  "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-drawer.js --agent codex && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.drawercodex"
-
-# ── Service 4: Replay Drawer (re-open last result) ───────────────────
-install_service \
-  "PointerReplayDrawer" \
-  "Replay Pointer Drawer" \
-  "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-drawer.js --replay && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.replaydrawer"
-
-# ── Service 5: Ask Pointer (terminal, selected text) ─────────────────
-install_service \
-  "AskPointer" \
-  "Ask Pointer (Terminal)" \
-  "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer.js \\\"explain: \$POPUP_TEXT\\\" && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.askpointer"
-
-# ── Service 6: Explain Region (terminal, area capture) ────────────────
-install_service \
-  "ExplainRegion" \
-  "Explain Screen Region (Terminal)" \
-  "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-select.js --region && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.explainregion"
-
-# ── Service 7: Quick Capture (region, silent) ────────────────────────
-install_service \
-  "QuickCapture" \
-  "Quick Capture Region (Terminal)" \
-  "NSStringPboardType" \
-  "cd \"$POINTER_DIR\" && osascript -e 'tell app \"Terminal\" to do script \"cd \\\"$POINTER_DIR\\\" && node agent/pointer-select.js --region && echo --- && read -n 1\"' > /dev/null 2>&1 &" \
-  "com.pointer-agent.quickcapture"
-
-# Register all services
 /System/Library/CoreServices/pbs -flush
 
 echo ""
 echo "  ──────────────────────────────────────────────────"
 echo "  Installation complete!"
 echo ""
-echo "  Enable keyboard shortcuts:"
+echo "  Recommended shortcuts:"
+echo "    Ask Pointer             →  Option+Space"
+echo "    Capture Region          →  Option+R"
+echo ""
+echo "  If not using skhd, assign them in:"
 echo "    System Settings → Keyboard → Keyboard Shortcuts → Services"
 echo ""
-echo "  Suggested shortcuts:"
-echo ""
-echo "    Pointer Drawer              →  Option+Shift+D   (text → floating drawer)"
-echo "    Pointer Drawer Region       →  Option+Shift+R   (region → floating drawer)"
-echo "    Pointer Drawer (Codex)      →  Option+Shift+X   (via Codex CLI)"
-echo "    Replay Pointer Drawer       →  Option+Shift+L   (re-open last)"
-echo ""
-echo "    Ask Pointer (Terminal)      →  Option+Shift+P   (text → terminal)"
-echo "    Explain Screen Region       →  Option+Shift+E   (region → terminal)"
-echo "    Quick Capture Region        →  Option+Shift+C   (silent region)"
-echo ""
 echo "  Usage:"
-echo "    Option+Shift+D  → selects text → opencode processes → floating drawer appears"
-echo "    Option+Shift+R  → drag area → opencode processes → floating drawer with image"
-echo "    Option+Shift+L  → re-opens the last drawer result"
+echo "    ⌥Space  → selected text/clipboard → floating Pointer panel"
+echo "    ⌥R      → drag region → floating Pointer panel"
 echo ""

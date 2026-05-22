@@ -1,0 +1,17 @@
+{
+  "productName": "pointer-panel",
+  "version": "0.1.0",
+  "identifier": "com.pointer.panel",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"]
+  }
+}

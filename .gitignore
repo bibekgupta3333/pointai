@@ -2,3 +2,7 @@ node_modules/
 *.png
 .env
 dist/
+src-tauri/target/
+*.app
+panel/*.app
+.DS_Store

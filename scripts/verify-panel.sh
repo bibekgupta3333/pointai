@@ -186,8 +186,8 @@ gate_4() {
   fi
 
   # 4.2 — check path alignment
-  AGENT_PATH=$(grep -n 'drawer.html' "$ROOT/agent/pointer-drawer.js" 2>/dev/null | head -3)
-  PANEL_PATH=$(grep -n 'drawer.html' "$ROOT/src/index.html" 2>/dev/null | head -3)
+  AGENT_PATH=$(grep -n 'drawer.html' "$ROOT/src/agent/pointer-drawer.js" 2>/dev/null | head -3)
+  PANEL_PATH=$(grep -n 'drawer.html' "$ROOT/index.html" 2>/dev/null | head -3)
   if [[ -n "$AGENT_PATH" && -n "$PANEL_PATH" ]]; then
     pass "Both agent and panel reference drawer.html"
     echo "       agent: $AGENT_PATH"
@@ -213,7 +213,7 @@ gate_5() {
   header "Gate 5: Build & Package Verification"
 
   # 5.1
-  if (cd "$ROOT/src-tauri" && cargo tauri build --release &>/dev/null); then
+  if (cd "$ROOT/src-tauri" && cargo build --release &>/dev/null); then
     pass "Release build succeeds"
   else
     fail "Release build succeeds"
@@ -253,11 +253,11 @@ gate_6() {
   echo "  These require end-to-end testing with hotkeys."
   echo ""
 
-  ask "7.1 Select text → Option+Shift+D → panel opens → spinner → response appears"
+  ask "7.1 Select text → Option+Space → panel opens → spinner → response appears"
 
-  ask "7.2 Option+Shift+R → drag area → panel opens with screenshot analysis"
+  ask "7.2 Option+R → drag area → panel opens with screenshot analysis"
 
-  ask "7.3 Close panel → Option+Shift+L → previous conversation restored"
+  ask "7.3 Close panel → Replay from panel → previous conversation restored"
 
   ask "7.4 Rapid hotkey presses don't open duplicate panels"
 

@@ -93,7 +93,7 @@ cat > "$WORKFLOW_CONTENTS/document.wflow" << WFLOW
 						<key>attributes</key>
 						<dict/>
 						<key>value</key>
-						<string>cd "$POINTER_DIR" && node agent/pointer.js "explain: \$POPUP_TEXT"</string>
+						<string>cd "$POINTER_DIR" && node src/agent/pointer.js "explain: \$POPUP_TEXT"</string>
 					</dict>
 					<key>inputMethod</key>
 					<dict>

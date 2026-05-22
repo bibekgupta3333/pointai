@@ -6,9 +6,24 @@
   "description": "Cursor-aware desktop AI operator — understands what's under your cursor and acts on it",
   "scripts": {
     "start": "opencode pointer",
-    "dev": "opencode"
+    "dev": "opencode",
+    "tauri": "tauri",
+    "panel:dev": "tauri dev",
+    "panel:build": "vite build",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0"
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.15",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^6.0.3",
+    "vite": "^6.0.0"
+  },
+  "dependencies": {
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6"
   }
 }
