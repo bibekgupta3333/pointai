@@ -49,7 +49,8 @@ export type Action =
   | { type: "ADD_MESSAGE"; role: Message["role"]; content: string; timestamp: number }
   | { type: "SET_ERROR"; error: AppError }
   | { type: "CLEAR_ERROR" }
-  | { type: "RESET" };
+  | { type: "RESET" }
+  | { type: "REPLAY_SESSION"; sessionId: string; provider: string; context: ContextInfo; messages: Message[]; };
 
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -78,6 +79,17 @@ export function reducer(state: AppState, action: Action): AppState {
       return { ...state, error: action.error, status: "error", statusText: action.error.message };
     case "CLEAR_ERROR":
       return { ...state, error: null, status: state.messages.length > 0 ? "done" : "idle" };
+    case "REPLAY_SESSION":
+      return {
+        ...state,
+        sessionId: action.sessionId,
+        provider: action.provider,
+        context: action.context,
+        messages: action.messages,
+        status: "done",
+        statusText: "Ready",
+        error: null,
+      };
     case "RESET":
       return { ...INITIAL_STATE };
     default:

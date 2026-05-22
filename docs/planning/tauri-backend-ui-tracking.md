@@ -46,7 +46,7 @@ This tracker is based on:
 | M5 | Prompt builder | `DONE` |
 | M6 | Structured frontend renderer | `DONE` |
 | M7 | Engaging UI refresh | `DONE` |
-| M8 | Follow-up composer | `TODO` |
+| M8 | Follow-up composer | `DONE` |
 | M9 | Window lifecycle upgrade | `TODO` |
 | M10 | Security hardening | `DOING` |
 | M11 | Diagnostics and QA | `TODO` |
@@ -353,19 +353,19 @@ Turn the drawer into a persistent conversation panel.
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Add composer UI | `TODO` |  | placeholder based on context |
-| `Enter` sends message | `TODO` |  | `Shift+Enter` newline |
-| Suggested chips send follow-ups | `TODO` |  | deterministic actions |
-| Append user message immediately | `TODO` |  | optimistic UI |
-| Stream assistant response | `TODO` |  | provider events |
-| Persist multi-turn session | `TODO` |  | replay includes all messages |
-| Add cancel while thinking | `TODO` |  | backend cancel command |
+| Add composer UI | `DONE` |  | Textarea + send/cancel buttons, placeholder varies by context (selection/screenshot/generic) |
+| `Enter` sends message | `DONE` |  | `Enter` sends, `Shift+Enter` newline, input clears on send, refocuses |
+| Suggested chips send follow-ups | `DONE` |  | Chips dispatch `handleSend` → `send_message` Tauri command |
+| Append user message immediately | `DONE` |  | Optimistic `ADD_MESSAGE` dispatch before `invoke("send_message")` |
+| Stream assistant response | `DONE` |  | `usePointerEvents` receives `PROVIDER_CHUNK` events → `APPEND_CHUNK` reducer → streaming text with cursor |
+| Persist multi-turn session | `DONE` |  | Backend `send_message` appends user + assistant messages to session, saves to disk; `replay_last_session` restores on boot |
+| Add cancel while thinking | `DONE` |  | `Cancel` button during streaming calls `invoke("cancel_provider")` → `CANCELLED` error + status reset |
 
 ## Acceptance
 
-- User can ask follow-up without re-running hotkey.
-- Original context remains visible.
-- Replay restores complete conversation.
+- User can ask follow-up without re-running hotkey. ✅ `Composer` + `invoke("send_message")` sends follow-ups using existing `sessionId`; session restored from `replay_last_session` on boot
+- Original context remains visible. ✅ `ContextCard` stays mounted during conversation; only messages area scrolls
+- Replay restores complete conversation. ✅ `REPLAY_SESSION` action loads sessionId + provider + context + all messages from backend; `send_message` persists each turn
 
 ---
 
@@ -550,3 +550,4 @@ bash scripts/phase.sh status
 | 2026-05-22 | M5 — Prompt Builder: `prompt.rs` with text/region templates, history inclusion, 3-level truncation (per-field / per-message / total cap), 11 unit tests. Replaced inline `build_prompt` in commands.rs. |
 | 2026-05-22 | M6 — Structured Frontend Renderer: `state.ts` reducer, `usePointerEvents.ts` event listener hook, 6 new components (Header, ContextCard, MessageBubble, MessageList, ErrorCard, EmptyState), dual-mode PanelApp (structured + drawer.html fallback), updated styles |
 | 2026-05-22 | M7 — Engaging UI Refresh: full design system tokens in CSS, 3 new components (StatusStrip, SuggestedActions, Footer), refined Header/ContextCard/ErrorCard to component library spec, panel shell with state-dependent rim glow, 11 design components implemented |
+| 2026-05-22 | M8 — Follow-up Composer: `Composer` component (textarea + send/cancel), `Enter`/`Shift+Enter` handling, optimistic `ADD_MESSAGE`, `replay_last_session` boot, `send_message`/`cancel_provider` integration, context-aware placeholder, cancel button during streaming |

@@ -482,6 +482,88 @@ body {
   outline-offset: 1px;
 }
 
+/* ── Composer ────────────────────────────────────────── */
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-soft);
+}
+
+.composer__input {
+  flex: 1;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  resize: none;
+  outline: none;
+  transition: border-color 0.12s;
+  min-height: 32px;
+  max-height: 80px;
+}
+
+.composer__input:focus {
+  border-color: var(--border-focus);
+}
+
+.composer__input::placeholder {
+  color: var(--text-muted);
+}
+
+.composer__input:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.composer__send {
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 7px 14px;
+  cursor: pointer;
+  transition: opacity 0.12s;
+  white-space: nowrap;
+  height: 32px;
+}
+
+.composer__send:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.composer__send:not(:disabled):hover {
+  opacity: 0.85;
+}
+
+.composer__cancel {
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-soft);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 6px 14px;
+  cursor: pointer;
+  height: 32px;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.composer__cancel:hover {
+  background: var(--surface-raised);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
 /* ── Footer ─────────────────────────────────────────── */
 
 .panel-footer {

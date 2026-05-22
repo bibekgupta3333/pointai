@@ -1,10 +1,10 @@
-interface Action {
+interface ActionItem {
   label: string;
-  onClick: () => void;
+  onAction: () => void;
 }
 
 interface SuggestedActionsProps {
-  actions: Action[];
+  actions: ActionItem[];
 }
 
 export function SuggestedActions({ actions }: SuggestedActionsProps) {
@@ -12,7 +12,7 @@ export function SuggestedActions({ actions }: SuggestedActionsProps) {
   return (
     <div className="suggested-actions">
       {actions.slice(0, 4).map((a, i) => (
-        <button key={i} className="suggested-actions__chip" onClick={a.onClick} type="button">
+        <button key={i} className="suggested-actions__chip" onClick={a.onAction} type="button">
           {a.label}
         </button>
       ))}
