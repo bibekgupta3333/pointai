@@ -3,11 +3,15 @@ mod error;
 mod events;
 mod paths;
 mod security;
+mod session;
 mod settings;
 mod storage;
 mod window;
 
-use commands::{check_mtime, get_home_dir, initialize_app, read_file, redact_text};
+use commands::{
+    check_mtime, clear_history, get_home_dir, initialize_app, list_sessions, read_file,
+    redact_text, replay_last_session, start_session,
+};
 use window::{create_main_window, LaunchOptions};
 
 pub fn run() {
@@ -26,6 +30,10 @@ pub fn run() {
             get_home_dir,
             initialize_app,
             redact_text,
+            start_session,
+            replay_last_session,
+            list_sessions,
+            clear_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");

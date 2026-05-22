@@ -108,9 +108,14 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SETTINGS_TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
     fn test_storage() -> (StorageLayout, PathBuf) {
-        let tmp = std::env::temp_dir().join(format!("pointer-settings-test-{}", std::process::id()));
+        let seq = SETTINGS_TEST_SEQ.fetch_add(1, Ordering::SeqCst);
+        let tmp = std::env::temp_dir()
+            .join(format!("pointer-settings-test-{}-{}", std::process::id(), seq));
         let _ = fs::remove_dir_all(&tmp);
         let storage = StorageLayout::with_root(tmp.clone());
         storage.ensure_dirs().unwrap();

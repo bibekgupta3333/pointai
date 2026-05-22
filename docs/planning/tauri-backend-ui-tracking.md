@@ -25,6 +25,7 @@ This tracker is based on:
 | Current Tauri panel | `DONE` | React/Tauri shell works; backend split into `commands`, `paths`, `window`; frontend split into `main.tsx`, `PanelApp.tsx`, `useDrawerHtml.ts` |
 | File IPC fallback | `DONE` | React panel still polls `drawer.html` as compatibility payload |
 | Structured backend state | `DONE` | `error.rs`, `events.rs`, `storage.rs`, `settings.rs`, `security.rs` + `initialize_app` command |
+| Session persistence | `DONE` | `session.rs` — save/load/index/clear with atomic writes, corrupt recovery, 20 tests |
 | Rust context capture | `TODO` | Still mostly Node/shell via `pointer-drawer.js` |
 | Provider runtime in Rust | `TODO` | Still in Node drawer script |
 | UI design system implementation | `DOING` | React shell/empty/error states exist; full component library pending |
@@ -39,7 +40,7 @@ This tracker is based on:
 |---|---|---|
 | M0 | Stabilize current app | `DONE` |
 | M1 | Backend foundation modules | `DONE` |
-| M2 | Session storage | `TODO` |
+| M2 | Session storage | `DONE` |
 | M3 | Rust context capture | `TODO` |
 | M4 | Provider runtime | `TODO` |
 | M5 | Prompt builder | `TODO` |
@@ -139,16 +140,16 @@ src-tauri/src/session.rs
 
 | Task | Status | Owner | Notes |
 |---|---|---|---|
-| Define `Session` struct | `TODO` |  | id, mode, provider, status, context, messages |
-| Define `Message` struct | `TODO` |  | user/assistant/system |
-| Define `CapturedContext` struct | `TODO` |  | text/region/app/cursor/source |
-| Implement save session | `TODO` |  | atomic write |
-| Implement load session | `TODO` |  | graceful corrupt handling |
-| Implement session index | `TODO` |  | recent sessions |
-| Add `start_session` command | `TODO` |  | creates session from context |
-| Add `replay_last_session` command | `TODO` |  | loads most recent |
-| Add `list_sessions` command | `TODO` |  | recent history |
-| Add `clear_history` command | `TODO` |  | sessions/captures/logs/all |
+| Define `Session` struct | `DONE` |  | id, mode, provider, status, context, messages |
+| Define `Message` struct | `DONE` |  | user/assistant/system with role enum + timestamp |
+| Define `CapturedContext` struct | `DONE` |  | mode, app, cursor, text, region, source, timestamp |
+| Implement save session | `DONE` |  | atomic temp+rename write, index auto-updated |
+| Implement load session | `DONE` |  | graceful corrupt handling with typed error |
+| Implement session index | `DONE` |  | `index.json` with 50-entry cap, auto-rebuild on corruption |
+| Add `start_session` command | `DONE` |  | creates session from context, optional initial prompt |
+| Add `replay_last_session` command | `DONE` |  | loads most recent via index with fallback to directory scan |
+| Add `list_sessions` command | `DONE` |  | from index with optional limit param |
+| Add `clear_history` command | `DONE` |  | sessions/captures/logs/all with directory recreate |
 
 ## Acceptance
 

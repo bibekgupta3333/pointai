@@ -42,7 +42,7 @@ impl StorageLayout {
     }
 
     pub fn session_file(&self, id: &str) -> PathBuf {
-        self.sessions().join(format!("ses_{}.json", id))
+        self.sessions().join(format!("{}.json", id))
     }
 
     pub fn captures(&self) -> PathBuf {

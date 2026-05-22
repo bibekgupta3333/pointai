@@ -3,6 +3,7 @@ use serde::Serialize;
 use crate::error::{AppError, codes};
 use crate::paths::{home_dir, is_pointer_owned_path};
 use crate::security;
+use crate::session::{self, CapturedContext, Message, MessageRole, Session, SessionStatus, generate_id, now_secs, to_summary};
 use crate::settings::AppSettings;
 use crate::storage::StorageLayout;
 
@@ -114,6 +115,65 @@ pub fn initialize_app() -> Result<AppInit, AppError> {
 #[tauri::command]
 pub fn redact_text(text: String, patterns: Vec<String>) -> String {
     security::redact_sensitive(&text, &patterns)
+}
+
+/// ── Session commands ────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAck {
+    pub session_id: String,
+    pub message_count: usize,
+}
+
+#[tauri::command]
+pub fn start_session(context: CapturedContext, prompt: Option<String>) -> Result<session::SessionSummary, AppError> {
+    let storage = StorageLayout::new();
+    let now = now_secs();
+    let id = generate_id();
+
+    let mut messages = Vec::new();
+    if let Some(ref p) = prompt {
+        if !p.is_empty() {
+            messages.push(Message {
+                role: MessageRole::User,
+                content: p.clone(),
+                timestamp: now,
+            });
+        }
+    }
+
+    let session = Session {
+        id,
+        mode: context.mode.clone(),
+        provider: "opencode".to_string(),
+        status: SessionStatus::Active,
+        context,
+        messages,
+        created_at: now,
+        updated_at: now,
+    };
+
+    session::save_session(&storage, &session)?;
+    Ok(to_summary(&session))
+}
+
+#[tauri::command]
+pub fn replay_last_session() -> Result<Session, AppError> {
+    let storage = StorageLayout::new();
+    session::load_last_session(&storage)
+}
+
+#[tauri::command]
+pub fn list_sessions(limit: Option<u32>) -> Result<Vec<session::SessionSummary>, AppError> {
+    let storage = StorageLayout::new();
+    session::list_sessions(&storage, limit.map(|l| l as usize))
+}
+
+#[tauri::command]
+pub fn clear_history(scope: String) -> Result<(), AppError> {
+    let storage = StorageLayout::new();
+    session::clear_history(&storage, &scope)
 }
 
 #[cfg(test)]
