@@ -42,7 +42,7 @@ function captureContext() {
     encoding: "utf-8",
     timeout: 3000
   });
-  const selectedText = clipProc.stdout?.trim() || "";
+  const selectedText = stripAnsi(clipProc.stdout ?? "");
 
   // Get cursor position using osascript
   const posProc = spawnSync("osascript", ["-e", "return (mouse location as text)"], {
@@ -89,6 +89,25 @@ function captureRegion() {
   } catch { return null; }
 }
 
+function stripAnsi(str) {
+  return str.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, "").replace(/\u001b\][0-9;]*\u0007/g, "").trim();
+}
+
+function cleanOutput(raw) {
+  let text = stripAnsi(raw || "");
+  // Remove tool-permission noise lines
+  text = text.split("\n").filter(l => {
+    if (l.includes("permission requested") || l.includes("auto-rejecting")) return false;
+    if (l.includes("permission rejected") || l.includes("The user rejected permission")) return false;
+    if (l.match(/^[⚙✗!▶]/)) return false;
+    if (l.match(/^·/)) return false;
+    return true;
+  }).join("\n").trim();
+  // If only ANSI/control chars remain, show nothing
+  if (text.replace(/[\u001b\u009b]/g, "").trim().length < 3) return "";
+  return text;
+}
+
 function opencodeQuery(query) {
   console.log(`  Sending to ${AGENT}...`);
   const start = Date.now();
@@ -96,7 +115,12 @@ function opencodeQuery(query) {
     encoding: "utf-8", timeout: 120000, maxBuffer: 10 * 1024 * 1024
   });
   const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-  return { output: proc.stdout?.trim() || proc.stderr?.trim() || "(no output)", elapsed };
+  let output = cleanOutput(proc.stdout) || cleanOutput(proc.stderr) || "";
+  if (!output && proc.status !== 0) {
+    output = `The provider returned an error. Check your terminal for details.`;
+  }
+  if (!output) output = "(no response)";
+  return { output, elapsed };
 }
 
 function codexQuery(query) {
@@ -106,145 +130,28 @@ function codexQuery(query) {
     encoding: "utf-8", timeout: 120000, maxBuffer: 10 * 1024 * 1024
   });
   const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-  return { output: proc.stdout?.trim() || proc.stderr?.trim() || "(no output)", elapsed };
+  let output = cleanOutput(proc.stdout) || cleanOutput(proc.stderr) || "";
+  if (!output && proc.status !== 0) {
+    output = `The provider returned an error. Check your terminal for details.`;
+  }
+  if (!output) output = "(no response)";
+  return { output, elapsed };
 }
 
 function buildProcessingHTML() {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
+  return `<!doctype html><html lang="en"><head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pointer Drawer</title>
-<style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: #1a1a2e;
-    color: #e0e0e0;
-    width: 420px;
-    padding: 16px;
-    font-size: 13px;
-    line-height: 1.5;
-    border: 2px solid #ff9800;
-    animation: pulseBorder 1.5s ease-in-out infinite;
-  }
-  @keyframes pulseBorder {
-    0%, 100% { border-color: #ff9800; }
-    50% { border-color: #ff5722; }
-  }
-  .center { text-align: center; margin-top: 48px; }
-  .spinner {
-    width: 28px; height: 28px; border: 3px solid #2a2a4a;
-    border-top-color: #7c7cff; border-radius: 50%;
-    animation: spin 0.8s linear infinite; margin: 0 auto 12px;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .label { color: #888; font-size: 12px; }
-</style>
-</head>
-<body>
-  <div class="center">
-    <div class="spinner"></div>
-    <div class="label">Processing via ${AGENT}...</div>
-  </div>
-</body>
-</html>`;
-}
-
-function buildResultHTML(context, regionPath, result) {
-  const text = context.selectedText || "(no text selected)";
-  const preview = text.length > 500 ? text.slice(0, 500) + "…" : text;
-  const resultText = result.output || "(no result)";
-  const escapedResult = resultText
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/\n/g, "<br>");
-  const stats = buffer.getStats();
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pointer Drawer</title>
-<style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background: #1a1a2e;
-    color: #e0e0e0;
-    width: 420px;
-    padding: 16px;
-    font-size: 13px;
-    line-height: 1.5;
-    border: 2px solid #4caf50;
-    animation: doneFlash 0.6s ease-out 3;
-  }
-  @keyframes doneFlash {
-    0% { border-color: #81c784; }
-    50% { border-color: #4caf50; }
-    100% { border-color: #81c784; }
-  }
-  .header {
-    display: flex; align-items: center; gap: 8px;
-    margin-bottom: 12px; padding-bottom: 8px;
-    border-bottom: 1px solid #2a2a4a;
-  }
-  .header h1 { font-size: 14px; font-weight: 600; color: #7c7cff; }
-  .header .agent { font-size: 11px; color: #888; margin-left: auto; }
-  .header .buf { font-size: 10px; color: #555; }
-  .buf-bar {
-    width: 60px; height: 4px; background: #2a2a4a; border-radius: 2px;
-    display: inline-block; vertical-align: middle; margin-left: 4px;
-  }
-  .buf-fill { height: 100%; border-radius: 2px; background: #4caf50; }
-  .buf-fill.warn { background: #ff9800; }
-  .buf-fill.full { background: #f44336; }
-  .context-box {
-    background: #16213e; border-radius: 6px; padding: 8px 10px;
-    margin-bottom: 12px; font-size: 12px;
-  }
-  .context-box .label { color: #888; font-size: 10px; text-transform: uppercase; }
-  .context-box .app { color: #7c7cff; }
-  .context-box .pos { color: #888; margin-left: 8px; }
-  .context-box .text { color: #ccc; margin-top: 4px; font-family: 'SF Mono', monospace; font-size: 11px; }
-  .result {
-    background: #0f3460; border-radius: 6px; padding: 10px;
-    font-family: 'SF Mono', monospace; font-size: 11px;
-    line-height: 1.6; max-height: 500px; overflow-y: auto;
-    white-space: pre-wrap; word-break: break-word;
-  }
-  .region-preview { margin-top: 8px; }
-  .region-preview img { width: 100%; border-radius: 4px; }
-  .footer {
-    margin-top: 10px; font-size: 10px; color: #555; text-align: center;
-  }
-  .status { color: #4caf50; margin-top: 8px; font-size: 11px; }
-  .error { color: #f44336; }
-  ::-webkit-scrollbar { width: 4px; }
-  ::-webkit-scrollbar-track { background: #1a1a2e; }
-  ::-webkit-scrollbar-thumb { background: #3a3a5a; border-radius: 2px; }
-</style>
-</head>
-<body>
-  <div class="header">
-    <h1>Pointer</h1>
-    <span class="agent">via ${AGENT} (${result.elapsed}s)</span>
-    <span class="buf">${stats.humanTotal}/${stats.humanMax} <span class="buf-bar"><span class="buf-fill${parseFloat(stats.usagePercent) > 80 ? ' full' : parseFloat(stats.usagePercent) > 50 ? ' warn' : ''}" style="width:${Math.min(100, parseFloat(stats.usagePercent))}%"></span></span></span>
-  </div>
-  <div class="context-box">
-    <div>
-      <span class="label">App</span>
-      <span class="app">${context.activeApp}</span>
-      <span class="pos">(${context.cursorX}, ${context.cursorY})</span>
-    </div>
-    <div class="text">${preview}</div>
-  </div>
-  ${regionPath ? `<div class="region-preview"><img src="file://${regionPath}" alt="region"></div>` : ""}
-  <div class="result">${escapedResult}</div>
-  <div class="footer">${stats.humanTotal}/${stats.humanMax} &bull; Cmd+W to close</div>
-</body>
-</html>`;
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pointer</title><style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,"SF Pro Text",sans-serif;background:rgba(28,28,30,0.85);backdrop-filter:blur(40px);-webkit-backdrop-filter:blur(40px);color:#f5f5f7;width:420px;padding:14px;-webkit-font-smoothing:antialiased}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,0.06);border-top-color:#007aff;border-radius:50%;animation:spin 0.8s linear infinite;margin:0 auto 8px}
+.center{text-align:center;margin-top:48px}
+.label{color:#6e6e73;font-size:12px}
+</style></head><body>
+<div class="center"><div class="spinner"></div><div class="label">Processing via ${AGENT}...</div></div>
+</body></html>`;
 }
 
 function isPanelRunning() {
@@ -282,10 +189,6 @@ function showProcessing(x, y) {
   openDrawer(html, x, y);
 }
 
-function updateDrawer(html) {
-  writeFileSync(HTML_FILE, html, "utf-8");
-}
-
 function loadLastResult() {
   if (!existsSync(RESULT_FILE)) {
     console.log("  No previous result found.");
@@ -319,14 +222,24 @@ function main() {
     const src = context.selectedText ? "selection" : "clipboard";
     if (!context.selectedText) {
       const proc = spawnSync("pbpaste", [], { encoding: "utf-8", timeout: 3000 });
-      context.selectedText = proc.stdout?.trim() || "";
+      context.selectedText = stripAnsi(proc.stdout ?? "");
+    }
+    if (!context.selectedText) {
+      console.log("  No text selected or in clipboard. Select text and try again.\n");
+      process.exit(1);
     }
     console.log(`  Mode:  Text (from ${src})\n`);
   }
 
-  const query = context.selectedText
-    ? `explain this: ${context.selectedText.slice(0, 500)}`
-    : "describe what you see in this screenshot";
+  if (!context.selectedText && !regionPath) {
+    console.log("  No context captured. Select text or capture a region first.\n");
+    process.exit(1);
+  }
+
+  const cleanText = stripAnsi(context.selectedText || "");
+  const query = cleanText
+    ? `Analyze this text without using any tools, screenshots, or external commands. Just explain:\n\n${cleanText.slice(0, 2000)}`
+    : "No context was provided. Ask the user what they need help with.";
 
   showProcessing(context.cursorX, context.cursorY);
 
@@ -338,12 +251,14 @@ function main() {
   writeFileSync(RESULT_FILE, JSON.stringify(payload, null, 2), "utf-8");
   buffer.write(`conversation-${Date.now()}.json`, JSON.stringify(payload), { type: "conversation", app: context.activeApp });
 
+  // Signal completion so the panel picks up last-result.json
+  const PANEL_SIGNAL = "<!doctype html><html><body data-status='done'></body></html>";
+  writeFileSync(HTML_FILE, PANEL_SIGNAL, "utf-8");
+
   console.log(`  ${"─".repeat(50)}`);
   console.log(`  Result (${result.elapsed}s)`);
   console.log(`  ${result.output.slice(0, 300)}${result.output.length > 300 ? "..." : ""}\n`);
 
-  const html = buildResultHTML(context, regionPath, result);
-  updateDrawer(html);
   spawnSync("osascript", ["-e", "beep 3"]);
   console.log("  Done.\n");
 }

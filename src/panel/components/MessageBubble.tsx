@@ -6,15 +6,18 @@ interface MessageBubbleProps {
 }
 
 export function MessageBubble({ message, isStreaming }: MessageBubbleProps) {
-  const roleClass = `message-bubble--${message.role}`;
-  const label = message.role === "user" ? "You" : message.role === "assistant" ? "Pointer" : "System";
+  const isUser = message.role === "user";
 
   return (
-    <div className={`message-bubble ${roleClass}`}>
-      <div className="message-bubble__label">{label}</div>
-      <div className="message-bubble__content">
-        <pre>{message.content}</pre>
-        {isStreaming ? <span className="message-bubble__cursor" /> : null}
+    <div className={`chat-msg ${isUser ? "chat-msg--user" : "chat-msg--assistant"}`}>
+      {!isUser ? (
+        <div className="chat-msg__avatar">P</div>
+      ) : null}
+      <div className="chat-msg__body">
+        <div className="chat-msg__bubble">
+          <pre className="chat-msg__text">{message.content}</pre>
+          {isStreaming ? <span className="chat-msg__cursor" /> : null}
+        </div>
       </div>
     </div>
   );

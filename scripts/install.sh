@@ -9,14 +9,16 @@ echo "  ────────────────────────
 echo ""
 
 # ─── 1. Build Tauri Panel ──────────────────────────────────
-echo "  [1/5] Building Tauri panel..."
+echo "  [1/5] Building frontend + Tauri panel..."
 cd "$ROOT"
-npx vite build --logLevel silent 2>/dev/null || echo "  ○ Vite build skipped (already built or not needed)"
+npx vite build --logLevel silent 2>/dev/null || echo "  ○ Vite build skipped"
+
 cd "$ROOT/src-tauri"
 if cargo build --release 2>&1; then
   echo "  ✓ Panel binary built"
 else
-  echo "  ⚠  Build failed — check cargo errors above"
+  echo "  ⚠  Build failed — check errors above"
+  exit 1
 fi
 
 # ─── 2. Copy panel binary ──────────────────────────────────
@@ -25,37 +27,51 @@ echo "  [2/5] Copying panel to panel/..."
 mkdir -p "$ROOT/panel"
 
 APP_TARGET="$ROOT/panel/pointer-panel.app"
-if [[ -d "$APP_TARGET" ]]; then
-  echo "  ✓ pointer-panel.app already exists at panel/"
+RELEASE_BIN="$ROOT/src-tauri/target/release/pointer-panel"
+
+# Try full app bundle from tauri build first
+BUNDLE_SRC="$ROOT/src-tauri/target/release/bundle/macos/pointer-panel.app"
+if [[ -d "$BUNDLE_SRC" ]]; then
+  rm -rf "$APP_TARGET"
+  cp -r "$BUNDLE_SRC" "$APP_TARGET"
+  echo "  ✓ pointer-panel.app copied from tauri bundle"
+elif [[ -d "$APP_TARGET" ]]; then
+  # Update binary in existing bundle
+  BUNDLE_BIN="$APP_TARGET/Contents/MacOS/pointer-panel"
+  cp "$RELEASE_BIN" "$BUNDLE_BIN"
+  echo "  ✓ Binary updated in existing bundle"
 else
-  # Try to find the app bundle from a previous tauri build
-  APP_BUNDLE=$(find "$ROOT/src-tauri/target/release/bundle" -name "*.app" -type d 2>/dev/null | head -1)
-  if [[ -n "$APP_BUNDLE" ]]; then
-    cp -r "$APP_BUNDLE" "$APP_TARGET"
-    echo "  ✓ pointer-panel.app copied from ${APP_BUNDLE}"
-  else
-    # Build the app bundle (creates DMG, cleans up .app)
-    cd "$ROOT/src-tauri"
-    npx tauri build 2>&1 | tail -1
-    # Extract .app from the DMG
-    DMG=$(ls -t "$ROOT/src-tauri/target/release/bundle/dmg/"*.dmg 2>/dev/null | head -1)
-    if [[ -n "$DMG" ]]; then
-      MNT=$(mktemp -d)
-      hdiutil attach "$DMG" -mountroot "$MNT" -quiet 2>/dev/null
-      APP_IN_DMG=$(find "$MNT" -name "*.app" -type d 2>/dev/null | head -1)
-      if [[ -n "$APP_IN_DMG" ]]; then
-        cp -r "$APP_IN_DMG" "$APP_TARGET"
-        echo "  ✓ pointer-panel.app extracted from DMG"
-      fi
-      hdiutil detach "$MNT"/* -quiet 2>/dev/null || true
-      rm -rf "$MNT"
-    else
-      echo "  ⚠  App bundle not found. Build manually:"
-      echo "     cd src-tauri && npx tauri build"
-      echo "     Then copy from the DMG or build output"
-    fi
-  fi
+  # Create minimal app bundle from scratch
+  mkdir -p "$APP_TARGET/Contents/MacOS"
+  mkdir -p "$APP_TARGET/Contents/Resources"
+  cp "$RELEASE_BIN" "$APP_TARGET/Contents/MacOS/pointer-panel"
+
+  cat > "$APP_TARGET/Contents/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>pointer-panel</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.pointer.panel</string>
+  <key>CFBundleName</key>
+  <string>Pointer Panel</string>
+  <key>CFBundleVersion</key>
+  <string>0.1.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+  echo "  ✓ App bundle created from binary"
 fi
+
+chmod +x "$APP_TARGET/Contents/MacOS/pointer-panel" 2>/dev/null || true
 
 # ─── 3. Install Automator Services (hotkeys) ───────────────
 echo ""
@@ -84,7 +100,6 @@ if command -v skhd &>/dev/null; then
   mkdir -p "$HOME/.config/skhd"
   cat > "$HOME/.config/skhd/skhdrc" << SKHD
 # Pointer hotkeys — installed by scripts/install.sh
-# Keep the global surface intentionally small: two commands only.
 
 # ⌥Space — Ask Pointer: selected text/clipboard → floating panel
 alt - space : cd $ROOT && node src/agent/pointer-drawer.js --text
@@ -94,7 +109,6 @@ alt - r : cd $ROOT && node src/agent/pointer-drawer.js --region
 SKHD
   echo "  ✓ skhd config written (~/.config/skhd/skhdrc)"
 
-  # Restart or start skhd
   if pgrep -x skhd &>/dev/null; then
     skhd --restart 2>/dev/null || true
     echo "  ✓ skhd restarted with new config"
@@ -116,23 +130,17 @@ echo "  ✅ Installation complete!"
 echo ""
 echo "  Installed:"
 echo "    panel/pointer-panel.app     — Tauri conversation panel"
-echo "    ~/Library/Services/Pointer* — two hotkey services"
-echo "    ~/Library/Services/AskPointer.workflow — right-click"
+echo "    ~/Library/Services/Pointer* — hotkey services"
 echo ""
 echo "  Usage:"
 echo "    ⌥Space   Ask Pointer with selected text/clipboard"
 echo "    ⌥R       Capture screen region with Pointer"
-echo "    ⌘W        Close the panel"
-echo ""
-echo "  Or run directly:"
-echo "    node src/agent/pointer-drawer.js --text"
-echo "    node src/agent/pointer-drawer.js --region"
+echo "    ⌘W       Close the panel"
 echo ""
 
-# ─── Verify panel works ────────────────────────────────────
 if [[ -d "$ROOT/panel/pointer-panel.app" ]]; then
   echo "  Panel: ✓ ready ($(du -sh "$ROOT/panel/pointer-panel.app" | cut -f1))"
 else
-  echo "  Panel: ⚠  not found — run build first"
+  echo "  Panel: ⚠  not found — run install again"
 fi
 echo ""

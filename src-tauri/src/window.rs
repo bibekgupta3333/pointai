@@ -126,7 +126,13 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
     let (pos_x, pos_y) = if settings.mini_mode {
         compute_dock_position(settings.dock, sw, sh, settings.window_x, settings.window_y)
     } else if let (Some(wx), Some(wy)) = (settings.window_x, settings.window_y) {
-        clamp_position(wx, wy, PANEL_WIDTH, PANEL_HEIGHT, sw, sh)
+        let clamped = clamp_position(wx, wy, PANEL_WIDTH, PANEL_HEIGHT, sw, sh);
+        // If saved position is far from current screen, use cursor instead
+        if (wx - clamped.0).abs() > 50.0 || (wy - clamped.1).abs() > 50.0 {
+            compute_cursor_position(cursor, sw, sh)
+        } else {
+            clamped
+        }
     } else if app.primary_monitor().ok().flatten().is_some() {
         compute_cursor_position(cursor, sw, sh)
     } else {
@@ -148,16 +154,13 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
         .build()?;
 
     // Save position on move
-    let win = window.clone();
     window.on_window_event(move |event| {
-        if let tauri::WindowEvent::Moved(_pos) = event {
-            if let Ok(p) = win.outer_position() {
-                let storage = crate::storage::StorageLayout::new();
-                if let Ok(mut s) = AppSettings::load(&storage) {
-                    s.window_x = Some(p.x as f64);
-                    s.window_y = Some(p.y as f64);
-                    let _ = s.save(&storage);
-                }
+        if let tauri::WindowEvent::Moved(pos) = event {
+            let storage = crate::storage::StorageLayout::new();
+            if let Ok(mut s) = AppSettings::load(&storage) {
+                s.window_x = Some(pos.x as f64);
+                s.window_y = Some(pos.y as f64);
+                let _ = s.save(&storage);
             }
         }
     });

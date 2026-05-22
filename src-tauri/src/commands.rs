@@ -16,9 +16,8 @@ use crate::session::{
 use crate::settings::AppSettings;
 use crate::storage::StorageLayout;
 
-/// ── Legacy commands (kept for drawer.html fallback compat) ───────────
+/// ── Legacy commands (drawer.html fallback) ───────────────────────────
 
-#[allow(dead_code)]
 #[tauri::command]
 pub fn check_mtime(path: String) -> u64 {
     if !is_pointer_owned_path(&path) {
@@ -32,7 +31,6 @@ pub fn check_mtime(path: String) -> u64 {
         .unwrap_or(0)
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub fn read_file(path: String) -> String {
     if !is_pointer_owned_path(&path) {
@@ -41,7 +39,6 @@ pub fn read_file(path: String) -> String {
     std::fs::read_to_string(&path).unwrap_or_default()
 }
 
-#[allow(dead_code)]
 #[tauri::command]
 pub fn get_home_dir() -> String {
     home_dir()

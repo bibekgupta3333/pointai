@@ -38,15 +38,81 @@ const SUGGESTED = [
   "Summarize",
 ];
 
+// Poll last-result.json to detect when the Node agent finishes
+function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
+  useEffect(() => {
+    let cancelled = false;
+    let lastMtime = 0;
+
+    async function poll() {
+      try {
+        const homeDir = await invoke<string>("get_home_dir");
+        if (cancelled) return;
+        const jpath = `${homeDir}/.pointer/drawer/last-result.json`;
+
+        const mtime = await invoke<number>("check_mtime", { path: jpath });
+        if (mtime === 0 || mtime === lastMtime) return;
+        lastMtime = mtime;
+
+        const json = await invoke<string>("read_file", { path: jpath });
+        if (!json || cancelled) return;
+        const last = JSON.parse(json);
+        if (!last.result) return;
+
+        if (cancelled) return;
+        const ctx: ContextInfo = {
+          activeApp: last.context?.activeApp ?? "Unknown",
+          cursorX: last.context?.cursorX ?? 0,
+          cursorY: last.context?.cursorY ?? 0,
+          selectedText: last.context?.selectedText ?? "",
+          regionPath: last.regionPath ?? null,
+        };
+        dispatch({ type: "SET_CONTEXT", context: ctx });
+
+        const resultText = last.result?.output ?? "";
+        if (resultText) {
+          dispatch({ type: "ADD_MESSAGE", role: "assistant", content: resultText, timestamp: Date.now() });
+        }
+
+          try {
+            const summary = await invoke<{ id: string }>("start_session", {
+              context: {
+                mode: last.regionPath ? "region" : "text",
+                activeApp: ctx.activeApp,
+                bundleId: "",
+                cursorX: ctx.cursorX,
+                cursorY: ctx.cursorY,
+                selectedText: ctx.selectedText,
+                regionPath: ctx.regionPath,
+                source: last.regionPath ? "region" : ctx.selectedText ? "selection" : "clipboard",
+                capturedAt: Math.floor(Date.now() / 1000),
+              },
+              prompt: null,
+            });
+            if (!cancelled) {
+              dispatch({ type: "SET_SESSION", sessionId: summary.id, provider: "opencode" });
+              dispatch({ type: "SET_STATUS", status: "done", statusText: "Ready" });
+            }
+          } catch (e) { console.error("[pointer] session create failed", e); }
+      } catch { /* no result yet */ }
+    }
+
+    const interval = setInterval(poll, 800);
+    poll();
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [dispatch]);
+}
+
 export function PanelApp() {
   const [state, dispatch] = useAppState();
   usePointerEvents(dispatch);
+  useAgentResult(dispatch);
 
-  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming" || state.sessionId !== null;
+  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";
   const mode = hasContent ? "structured" : "empty" as const;
-  const visible = mode !== "empty" || state.status === "error";
+  const visible = true;
 
-  // Restore last session on mount so follow-ups work
+  // Restore last session on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -66,9 +132,7 @@ export function PanelApp() {
           timestamp: m.timestamp,
         }));
         dispatch({ type: "REPLAY_SESSION", sessionId: s.id, provider: s.provider, context: ctx, messages: msgs });
-      } catch {
-        // no session to replay
-      }
+      } catch { /* no session */ }
     })();
     return () => { cancelled = true; };
   }, []);
@@ -91,27 +155,18 @@ export function PanelApp() {
       dispatch({ type: "SET_STATUS", status: "streaming", statusText: "Thinking..." });
       try {
         await invoke("send_message", { sessionId: state.sessionId, message: text });
-      } catch {
-        // error already handled by PROVIDER_ERROR event via usePointerEvents
-      }
+      } catch { /* handled by events */ }
     },
     [state.sessionId],
   );
 
   const handleCancel = useCallback(async () => {
-    try {
-      await invoke("cancel_provider");
-    } catch { /* ignore */ }
+    try { await invoke("cancel_provider"); } catch { /* ignore */ }
   }, []);
 
   const handleReset = useCallback(() => dispatch({ type: "RESET" }), [dispatch]);
 
-  const handleSuggestedAction = useCallback(
-    (label: string) => {
-      handleSend(label);
-    },
-    [handleSend],
-  );
+  const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
 
   const canSend = state.status !== "streaming" && state.sessionId !== null && state.provider !== null;
   const error = state.error;
@@ -127,12 +182,12 @@ export function PanelApp() {
       data-panel-state={panelState}
       aria-live="polite"
     >
+      <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />
+
       {mode === "empty" ? <EmptyState /> : null}
 
       {mode === "structured" ? (
         <div className="structured-view">
-          <Header provider={state.provider} status={state.status} onReset={handleReset} />
-
           {state.context ? <ContextCard context={state.context} /> : null}
 
           <StatusStrip status={state.status} statusText={state.statusText} />
@@ -141,19 +196,12 @@ export function PanelApp() {
 
           {state.status === "done" && state.messages.length > 0 ? (
             <SuggestedActions
-              actions={SUGGESTED.map((label) => ({
-                label,
-                onAction: () => handleSuggestedAction(label),
-              }))}
+              actions={SUGGESTED.map((label) => ({ label, onAction: () => handleSuggestedAction(label) }))}
             />
           ) : null}
 
           {error && state.status === "error" ? (
-            <ErrorCard
-              error={error}
-              onRetry={handleReset}
-              onDismiss={() => dispatch({ type: "CLEAR_ERROR" })}
-            />
+            <ErrorCard error={error} onRetry={handleReset} onDismiss={() => dispatch({ type: "CLEAR_ERROR" })} />
           ) : null}
 
           <Composer

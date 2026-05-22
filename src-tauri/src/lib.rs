@@ -12,9 +12,10 @@ mod storage;
 mod window;
 
 use commands::{
-    cancel_provider, capture_context, capture_region, clear_history, get_cursor_position_cmd,
-    get_diagnostics, get_provider_status, initialize_app, list_sessions, redact_text,
-    replay_last_session, send_message, set_provider, start_session,
+    cancel_provider, capture_context, capture_region, check_mtime, clear_history,
+    get_cursor_position_cmd, get_diagnostics, get_home_dir, get_provider_status, initialize_app,
+    list_sessions, read_file, redact_text, replay_last_session, send_message, set_provider,
+    start_session,
 };
 use window::{
     create_main_window, get_screen_size_cmd, get_window_position, set_window_position, toggle_mini,
@@ -34,6 +35,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            check_mtime,
+            read_file,
+            get_home_dir,
             initialize_app,
             redact_text,
             start_session,

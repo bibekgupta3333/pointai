@@ -3,58 +3,34 @@ import type { ContextInfo } from "../state";
 
 interface ContextCardProps {
   context: ContextInfo;
-  capturedAt?: number;
 }
 
-const PREVIEW_LINES = 3;
-
-export function ContextCard({ context, capturedAt }: ContextCardProps) {
+export function ContextCard({ context }: ContextCardProps) {
   const [expanded, setExpanded] = useState(false);
-  const lines = context.selectedText.split("\n");
-  const isLong = lines.length > PREVIEW_LINES || context.selectedText.length > 300;
-  const age = capturedAt ? ago(capturedAt) : null;
+  const hasText = context.selectedText.length > 0;
+  const isLong = context.selectedText.length > 200;
 
   return (
-    <div className="context-card">
-      <div className="context-card__header">
-        <span className="context-card__app">{context.activeApp}</span>
-        <span className="context-card__meta">
-          {context.regionPath ? "Screen region" : "Text selection"}
+    <div className="chat-context">
+      <div className="chat-context__header" onClick={() => setExpanded(!expanded)}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
+        <span className="chat-context__app">{context.activeApp}</span>
+        <span className="chat-context__meta">
+          {context.regionPath ? "Region" : hasText ? `${context.selectedText.length} chars` : "No selection"}
         </span>
-        {age ? <span className="context-card__meta">{age}</span> : null}
       </div>
-
-      {context.selectedText ? (
-        <>
-          {context.regionPath ? (
-            <div className="context-card__region">
-              <span>Screenshot saved at {context.regionPath}</span>
-            </div>
-          ) : (
-            <pre className={`context-card__text${expanded ? " context-card__text--expanded" : ""}`}>
-              {expanded ? context.selectedText : lines.slice(0, PREVIEW_LINES).join("\n")}
-            </pre>
-          )}
-          {isLong ? (
-            <button className="context-card__expand" onClick={() => setExpanded(!expanded)} type="button">
-              {expanded ? "Show less" : "Show all"}
-            </button>
-          ) : null}
-        </>
-      ) : (
-        <span className="context-card__fallback">
-          {context.regionPath ? "Screen region captured." : "No active text selection."}
-        </span>
-      )}
+      {expanded && context.regionPath ? (
+        <div className="chat-context__detail">{context.regionPath}</div>
+      ) : null}
+      {expanded && hasText ? (
+        <pre className="chat-context__text">
+          {isLong && !expanded ? context.selectedText.slice(0, 200) + "..." : context.selectedText}
+        </pre>
+      ) : null}
     </div>
   );
-}
-
-function ago(ts: number): string {
-  const secs = Math.floor((Date.now() - ts) / 1000);
-  if (secs < 5) return "just now";
-  if (secs < 60) return `${secs}s ago`;
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  return `${Math.floor(mins / 60)}h ago`;
 }

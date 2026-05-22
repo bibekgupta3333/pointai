@@ -8,37 +8,19 @@ interface ErrorCardProps {
 
 export function ErrorCard({ error, onDismiss, onRetry }: ErrorCardProps) {
   return (
-    <div className="error-card" role="alert">
-      <div className="error-card__header">
-        <span className="error-card__icon">&#33;</span>
-        <span className="error-card__message">{error.message}</span>
+    <div className="chat-error" role="alert">
+      <div className="chat-error__header">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+        <span className="chat-error__text">{error.message}</span>
       </div>
-      {error.suggestedActions && error.suggestedActions.length > 0 ? (
-        <div className="error-card__actions">
-          {onRetry ? (
-            <button className="error-card__action" onClick={onRetry} type="button">
-              Try again
-            </button>
-          ) : null}
-          {error.suggestedActions.map((action, i) => (
-            <span key={i} className="error-card__action">{action}</span>
-          ))}
-          {onDismiss ? (
-            <button className="error-card__action" onClick={onDismiss} type="button">
-              Dismiss
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        onDismiss ? (
-          <div className="error-card__actions">
-            {onRetry ? (
-              <button className="error-card__action" onClick={onRetry} type="button">Try again</button>
-            ) : null}
-            <button className="error-card__action" onClick={onDismiss} type="button">Dismiss</button>
-          </div>
-        ) : null
-      )}
+      <div className="chat-error__actions">
+        {onRetry ? <button className="chat-error__btn" onClick={onRetry}>Retry</button> : null}
+        {onDismiss ? <button className="chat-error__btn" onClick={onDismiss}>Dismiss</button> : null}
+      </div>
     </div>
   );
 }

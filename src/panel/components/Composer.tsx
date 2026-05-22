@@ -32,36 +32,45 @@ export function Composer({ onSend, onCancel, disabled, streaming, placeholder }:
 
   if (streaming) {
     return (
-      <div className="composer">
-        <button className="composer__cancel" onClick={onCancel} type="button">
-          Cancel
+      <div className="chat-composer">
+        <button className="chat-composer__cancel" onClick={onCancel} type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <rect x="6" y="4" width="4" height="16" />
+            <rect x="14" y="4" width="4" height="16" />
+          </svg>
+          Stop
         </button>
       </div>
     );
   }
 
   return (
-    <div className="composer">
-      <textarea
-        ref={textRef}
-        className="composer__input"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={handleKey}
-        placeholder={placeholder ?? "Ask Pointer..."}
-        rows={1}
-        disabled={disabled}
-        aria-label="Follow-up question"
-      />
-      <button
-        className="composer__send"
-        onClick={send}
-        disabled={disabled || !text.trim()}
-        type="button"
-        aria-label="Send"
-      >
-        Send
-      </button>
+    <div className="chat-composer">
+      <div className="chat-composer__inner">
+        <textarea
+          ref={textRef}
+          className="chat-composer__input"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={handleKey}
+          placeholder={placeholder ?? "Message Pointer..."}
+          rows={1}
+          disabled={disabled}
+          aria-label="Message"
+        />
+        <button
+          className="chat-composer__send"
+          onClick={send}
+          disabled={disabled || !text.trim()}
+          type="button"
+          aria-label="Send"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13" />
+            <polygon points="22 2 15 22 11 13 2 9 22 2" />
+          </svg>
+        </button>
+      </div>
     </div>
   );
 }

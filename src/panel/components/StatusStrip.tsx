@@ -5,20 +5,11 @@ interface StatusStripProps {
   statusText: string;
 }
 
-const STATUS_LABELS: Record<SessionStatus, string> = {
-  idle: "idle",
-  capturing: "capturing",
-  streaming: "streaming",
-  done: "done",
-  error: "error",
-};
-
 export function StatusStrip({ status, statusText }: StatusStripProps) {
-  const stateClass = STATUS_LABELS[status];
   return (
-    <div className="status-strip" role="status" aria-live="polite">
-      <span className={`status-strip__dot status-strip__dot--${stateClass}`} />
-      <span className="status-strip__label">{statusText}</span>
+    <div className="chat-status" role="status" aria-live="polite">
+      <span className={`chat-status__dot chat-status__dot--${status}`} />
+      <span className="chat-status__label">{statusText}</span>
     </div>
   );
 }
