@@ -60,7 +60,17 @@ pub fn handle_text_selection(
         selection_bounds: bounds,
     };
 
-    let response = compute_suggestions(&request);
+    // Get actual screen size for popup positioning
+    let screen_size = app_handle
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| {
+            let s = m.size();
+            (s.width as f64, s.height as f64)
+        })
+        .unwrap_or((1440.0, 900.0));
+
+    let response = compute_suggestions(&request, screen_size);
 
     // Open or reposition the suggestion popup window
     let _ = show_suggestion_window(&app_handle, &response);
@@ -146,6 +156,9 @@ pub fn execute_suggestion(
                     .recoverable(true)
             })?;
         }
+
+        // Hide the suggestion popup
+        let _ = hide_suggestion_window(&app_handle);
 
         // Show success toast
         let toast_msg = format!("Fixed {} words", new_text.split_whitespace().count());

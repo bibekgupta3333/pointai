@@ -148,7 +148,7 @@ pub struct SuggestionResponse {
 
 // ── Suggestion engine ────────────────────────────────────────────
 
-pub fn compute_suggestions(request: &SuggestionRequest) -> SuggestionResponse {
+pub fn compute_suggestions(request: &SuggestionRequest, screen_size: (f64, f64)) -> SuggestionResponse {
     let categories = classifier::classify(&request.selected_text);
     let suggestions: Vec<Suggestion> = categories
         .iter()
@@ -158,6 +158,7 @@ pub fn compute_suggestions(request: &SuggestionRequest) -> SuggestionResponse {
     let (popup_x, popup_y) = compute_popup_position(
         &request.selection_bounds,
         suggestions.len(),
+        screen_size,
     );
 
     SuggestionResponse {
@@ -173,7 +174,7 @@ const POPUP_PADDING: f64 = 12.0;
 const POPUP_GAP: f64 = 8.0;
 const SCREEN_PADDING: f64 = 12.0;
 
-fn compute_popup_position(bounds: &SelectionBounds, chip_count: usize) -> (f64, f64) {
+fn compute_popup_position(bounds: &SelectionBounds, chip_count: usize, screen_size: (f64, f64)) -> (f64, f64) {
     let popup_height = POPUP_PADDING * 2.0 + (chip_count as f64) * (CHIP_HEIGHT + POPUP_GAP) - POPUP_GAP;
     if popup_height <= 0.0 {
         return (SCREEN_PADDING, SCREEN_PADDING);
@@ -185,8 +186,7 @@ fn compute_popup_position(bounds: &SelectionBounds, chip_count: usize) -> (f64, 
     let above_y = bounds.y - popup_height - POPUP_GAP;
     let below_y = bounds.y + bounds.height + POPUP_GAP;
 
-    let screen_w = 1440.0; // Will be overridden by actual screen size
-    let screen_h = 900.0;
+    let (screen_w, screen_h) = screen_size;
 
     let clamped_x = popup_x.clamp(SCREEN_PADDING, screen_w - POPUP_WIDTH - SCREEN_PADDING);
 
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn test_compute_popup_position_above() {
         let bounds = SelectionBounds { x: 200.0, y: 500.0, width: 200.0, height: 20.0 };
-        let (x, y) = compute_popup_position(&bounds, 4);
+        let (x, y) = compute_popup_position(&bounds, 4, (1440.0, 900.0));
         // Should be above selection (centered)
         assert!(y < 500.0 - POPUP_GAP, "y={} should be above selection", y);
         // Centered on selection: x = bounds.x + bounds.w/2 - POPUP_W/2 = 200 + 100 - 210 = 90
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn test_compute_popup_position_clamped() {
         let bounds = SelectionBounds { x: -100.0, y: -100.0, width: 50.0, height: 20.0 };
-        let (x, y) = compute_popup_position(&bounds, 3);
+        let (x, y) = compute_popup_position(&bounds, 3, (1440.0, 900.0));
         assert!(x >= SCREEN_PADDING);
         assert!(y >= SCREEN_PADDING);
     }

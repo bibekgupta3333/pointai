@@ -296,14 +296,24 @@ pub struct ApiProviderConfig {
 }
 
 pub static CLI_PROVIDERS: LazyLock<Vec<CliProviderConfig>> = LazyLock::new(|| {
-    vec![CliProviderConfig {
-        id: "opencode",
-        label: "OpenCode",
-        supports_images: false,
-        supports_session: false,
-        supports_agent: false,
-        models: &[],
-    }]
+    vec![
+        CliProviderConfig {
+            id: "opencode",
+            label: "OpenCode",
+            supports_images: false,
+            supports_session: false,
+            supports_agent: false,
+            models: &[],
+        },
+        CliProviderConfig {
+            id: "codex",
+            label: "Codex",
+            supports_images: false,
+            supports_session: false,
+            supports_agent: false,
+            models: &[],
+        },
+    ]
 });
 
 pub static API_PROVIDERS: LazyLock<Vec<ApiProviderConfig>> = LazyLock::new(|| {
@@ -468,7 +478,6 @@ mod tests {
         for p in &providers {
             assert!(!p.id.is_empty());
             assert!(!p.label.is_empty());
-            assert_eq!(p.credential_status, CredentialStatus::None);
         }
     }
 

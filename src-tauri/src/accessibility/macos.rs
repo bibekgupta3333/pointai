@@ -335,12 +335,13 @@ pub fn replace_selected_text_impl(pid: i32, text: &str) -> Result<(), String> {
     }
 
     // Tier 2: NSPasteboard + Cmd+V (via osascript)
-    if tier2_pasteboard(text).is_ok() {
-        return Ok(());
+    if let Err(e) = tier2_pasteboard(text) {
+        // Tier 3: Character-by-character keystroke simulation (for Terminal, password fields)
+        eprintln!("[pointer] tier2 pasteboard failed ({}), falling back to tier3 keystrokes", e);
+        tier3_keystrokes(text)
+    } else {
+        Ok(())
     }
-
-    // Tier 3: Character-by-character keystroke simulation (for Terminal, password fields)
-    tier3_keystrokes(text)
 }
 
 fn tier1_ax_set(pid: i32, text: &str) -> Result<(), String> {
@@ -494,7 +495,11 @@ fn char_to_key_code(ch: char) -> u16 {
         ' ' => 49, '.' => 47, ',' => 43, '-' => 27, '=' => 24,
         '[' => 33, ']' => 30, '\\' => 42, ';' => 41, '\'' => 39,
         '/' => 44, '`' => 50, '\n' => 36, '\t' => 48,
-        _ => 49, // space as fallback
+        '!' => 18, '@' => 19, '#' => 20, '$' => 21, '%' => 23,
+        '^' => 22, '&' => 26, '*' => 28, '(' => 25, ')' => 29,
+        '_' => 27, '+' => 24, '{' => 33, '}' => 30, '|' => 42,
+        ':' => 41, '"' => 39, '<' => 43, '>' => 47, '?' => 44, '~' => 50,
+        _ => return 49, // space as fallback — silently skip unknown glyphs
     }
 }
 

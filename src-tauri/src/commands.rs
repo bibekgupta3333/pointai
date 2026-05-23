@@ -305,8 +305,17 @@ pub async fn send_message(
 
             if adapter.supports_agent_mode() {
                 // Agent mode: use the agent loop with tools
+                let started_at = std::time::Instant::now();
+                let _ = app_handle.emit(
+                    crate::events::EVENT_PROVIDER_START,
+                    &provider::StartPayload {
+                        session_id: session_id.clone(),
+                        provider: provider_id.clone(),
+                    },
+                );
+
                 let executor = crate::agent::executor::MiniExecutor;
-                crate::agent::run_agent_loop(
+                let agent_result = crate::agent::run_agent_loop(
                     &provider_id,
                     &api_key,
                     &model,
@@ -322,7 +331,32 @@ pub async fn send_message(
                             },
                         );
                     },
-                )
+                );
+
+                let elapsed = started_at.elapsed().as_secs_f64();
+                match &agent_result {
+                    Ok(output) => {
+                        let _ = app_handle.emit(
+                            crate::events::EVENT_PROVIDER_DONE,
+                            &provider::DonePayload {
+                                session_id: session_id.clone(),
+                                full_text: output.clone(),
+                                elapsed_secs: elapsed,
+                            },
+                        );
+                    }
+                    Err(err) => {
+                        let _ = app_handle.emit(
+                            crate::events::EVENT_PROVIDER_ERROR,
+                            &provider::ErrorPayload {
+                                session_id: session_id.clone(),
+                                error: err.code.clone(),
+                                message: err.message.clone(),
+                            },
+                        );
+                    }
+                }
+                agent_result
             } else {
                 // Simple chat mode (no tools)
                 let request = adapter.build_chat_request(&prompt, &model, &api_key);

@@ -51,15 +51,12 @@ export function SuggestionPopup() {
         }, 200);
       });
 
-      // Fetch initial data
+      // Fetch initial data — use local variable p (not stale state)
       try {
         const p = await invoke<number>("get_frontmost_pid");
         setPid(p);
-      } catch { /* ignore */ }
-
-      try {
-        if (pid > 0) {
-          const text = await invoke<string | null>("get_selected_text_cmd", { pid });
+        if (p > 0) {
+          const text = await invoke<string | null>("get_selected_text_cmd", { pid: p });
           if (text) setSelectedText(text);
         }
       } catch { /* ignore */ }

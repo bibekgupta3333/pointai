@@ -54,6 +54,20 @@ pub fn classify(text: &str) -> Vec<SuggestionCategory> {
         results.push(SuggestionCategory::Translate);
     }
 
+    // Continue writing — for single-line text that ends mid-sentence
+    if !contains_code(text) && text.len() < 280 && !text.contains('\n') {
+        let ends_open = !text.ends_with('.') && !text.ends_with('!') && !text.ends_with('?');
+        let not_too_short = text.len() > 20;
+        if ends_open && not_too_short {
+            results.push(SuggestionCategory::ContinueWriting);
+        }
+    }
+
+    // Explain — for non-trivial non-code text worth understanding
+    if !contains_code(text) && text.len() >= 40 && text.len() <= 500 {
+        results.push(SuggestionCategory::Explain);
+    }
+
     // Dedup and limit to 4 before AskAbout
     results.dedup_by(|a, b| a == b);
     results.truncate(4);
