@@ -8,34 +8,39 @@ export function FloatingBot() {
   const lastClick = useRef(0);
 
   useEffect(() => {
+    console.log("[pointer] FloatingBot: mounted");
     const el = ref.current;
     if (!el) return;
 
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest("button")) return;
-      try { win.startDragging(); } catch { /* fall through */ }
+      try { win.startDragging(); } catch (e) { console.error("[pointer] FloatingBot: drag failed", e); }
     };
 
     el.addEventListener("mousedown", onDown);
-    return () => el.removeEventListener("mousedown", onDown);
+    return () => {
+      console.log("[pointer] FloatingBot: unmounting");
+      el.removeEventListener("mousedown", onDown);
+    };
   }, [win]);
 
   const handleClick = useCallback(() => {
     const now = Date.now();
     if (now - lastClick.current > 0 && now - lastClick.current < 400) {
-      // Double-click: focus panel (future: open quick chat)
-      invoke("focus_main_panel").catch(() => {});
+      console.log("[pointer] FloatingBot: double-click -> focus_main_panel");
+      invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
     } else {
-      // Single-click: focus panel
-      invoke("focus_main_panel").catch(() => {});
+      console.log("[pointer] FloatingBot: single-click -> focus_main_panel");
+      invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
     }
     lastClick.current = now;
   }, []);
 
   const handleContext = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    invoke("focus_main_panel").catch(() => {});
+    console.log("[pointer] FloatingBot: context-menu -> focus_main_panel");
+    invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
   }, []);
 
   return (

@@ -23,17 +23,22 @@ export function SetupWizard() {
   const [granted, setGranted] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(false);
 
+  useEffect(() => {
+    console.log("[pointer] SetupWizard: mounted");
+  }, []);
+
   const checkPermissions = useCallback(async () => {
     setChecking(true);
     try {
       const trusted = await invoke<boolean>("check_accessibility_trusted");
+      console.log("[pointer] SetupWizard: check -> trusted=" + trusted);
       const g = new Set<string>();
       if (trusted) {
         g.add("accessibility");
         g.add("input-monitoring");
       }
       setGranted(g);
-    } catch { /* ignore */ }
+    } catch (e) { console.error("[pointer] SetupWizard: check failed", e); }
     setChecking(false);
   }, []);
 
@@ -44,7 +49,8 @@ export function SetupWizard() {
   }, [checkPermissions]);
 
   const handleOpenSettings = useCallback(() => {
-    invoke("open_system_settings", { pane: "security" }).catch(() => {});
+    console.log("[pointer] SetupWizard: opening system settings");
+    invoke("open_system_settings", { pane: "security" }).catch((e) => console.error("[pointer] SetupWizard: open settings failed", e));
   }, []);
 
   const handleContinue = useCallback(async () => {

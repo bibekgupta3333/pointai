@@ -11,10 +11,12 @@ export function EditToast() {
   const win = getCurrentWindow();
 
   useEffect(() => {
+    console.log("[pointer] EditToast: mounted");
     let cleanup: (() => void) | undefined;
 
     (async () => {
       cleanup = await listen<ToastPayload>("pointer://edit-toast", (event) => {
+        console.log("[pointer] EditToast: received -> " + event.payload.message);
         setMessage(event.payload.message);
         setTimeout(() => {
           win.hide().catch(() => {});
@@ -22,7 +24,10 @@ export function EditToast() {
       });
     })();
 
-    return () => { cleanup?.(); };
+    return () => {
+      console.log("[pointer] EditToast: unmounting");
+      cleanup?.();
+    };
   }, [win]);
 
   if (!message) return null;

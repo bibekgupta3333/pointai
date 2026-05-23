@@ -10,13 +10,22 @@ pub fn capture_context(
     _storage: &StorageLayout,
     mode: CaptureMode,
 ) -> Result<CapturedContext, AppError> {
-    macos::capture_text_context(mode)
+    eprintln!("[pointer] context: capture_context mode={:?}", mode);
+    let result = macos::capture_text_context(mode);
+    if let Ok(ref ctx) = result {
+        eprintln!("[pointer] context: capture_context -> app={}, text_len={}", ctx.active_app, ctx.selected_text.len());
+    }
+    result
 }
 
 pub fn capture_region(
     storage: &StorageLayout,
     sound: bool,
 ) -> Result<String, AppError> {
-    let path = macos::capture_region_interactive(storage, sound)?;
-    Ok(path)
+    eprintln!("[pointer] context: capture_region sound={}", sound);
+    let result = macos::capture_region_interactive(storage, sound);
+    if let Ok(ref path) = result {
+        eprintln!("[pointer] context: capture_region -> {}", path);
+    }
+    result
 }

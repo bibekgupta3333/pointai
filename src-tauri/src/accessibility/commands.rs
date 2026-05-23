@@ -28,14 +28,13 @@ impl AccessibilityState {
 pub fn get_frontmost_pid(
     state: tauri::State<'_, AccessibilityState>,
 ) -> Result<i32, AppError> {
-    state
-        .provider
-        .frontmost_pid()
-        .ok_or_else(|| {
-            AppError::new(codes::CONTEXT_CAPTURE_FAILED)
-                .message("Could not determine frontmost application")
-                .recoverable(true)
-        })
+    let pid = state.provider.frontmost_pid();
+    eprintln!("[pointer] command: get_frontmost_pid -> {:?}", pid);
+    pid.ok_or_else(|| {
+        AppError::new(codes::CONTEXT_CAPTURE_FAILED)
+            .message("Could not determine frontmost application")
+            .recoverable(true)
+    })
 }
 
 #[tauri::command]
@@ -43,11 +42,17 @@ pub fn get_selected_text_cmd(
     state: tauri::State<'_, AccessibilityState>,
     pid: i32,
 ) -> Result<Option<String>, AppError> {
-    state.provider.selected_text(pid).map_err(|e| {
+    let result = state.provider.selected_text(pid).map_err(|e| {
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
             .message(e)
             .recoverable(true)
-    })
+    });
+    if let Ok(Some(ref t)) = result {
+        eprintln!("[pointer] command: get_selected_text pid={} -> {}b", pid, t.len());
+    } else {
+        eprintln!("[pointer] command: get_selected_text pid={} -> none/error", pid);
+    }
+    result
 }
 
 #[tauri::command]
@@ -56,6 +61,7 @@ pub fn replace_selected_text_cmd(
     pid: i32,
     text: String,
 ) -> Result<(), AppError> {
+    eprintln!("[pointer] command: replace_selected_text pid={}, text_len={}", pid, text.len());
     state.provider.replace_selected_text(pid, &text).map_err(|e| {
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
             .message(e)
@@ -67,7 +73,9 @@ pub fn replace_selected_text_cmd(
 pub fn check_accessibility_trusted(
     state: tauri::State<'_, AccessibilityState>,
 ) -> bool {
-    state.provider.is_trusted()
+    let trusted = state.provider.is_trusted();
+    eprintln!("[pointer] command: check_accessibility_trusted -> {}", trusted);
+    trusted
 }
 
 #[tauri::command]
@@ -76,8 +84,10 @@ pub fn start_accessibility_monitoring(
     state: tauri::State<'_, AccessibilityState>,
 ) -> Result<(), AppError> {
     if state.running.load(Ordering::SeqCst) {
-        return Ok(()); // already running
+        eprintln!("[pointer] monitoring: already running");
+        return Ok(());
     }
+    eprintln!("[pointer] monitoring: starting");
     state.running.store(true, Ordering::SeqCst);
 
     let (tx, rx) = mpsc::channel::<AccessibilityEvent>();
@@ -86,33 +96,43 @@ pub fn start_accessibility_monitoring(
     }
 
     state.provider.start_monitoring(tx).map_err(|e| {
+        eprintln!("[pointer] monitoring: start failed: {}", e);
         state.running.store(false, Ordering::SeqCst);
         AppError::new("MONITORING_FAILED")
             .message(e)
             .recoverable(true)
     })?;
 
-    eprintln!("[pointer] monitoring started, spawning event processor thread");
+    eprintln!("[pointer] monitoring: spawned event processor thread");
 
-    // Spawn event processing thread
     let running = state.running.clone();
     let app_handle = app_handle.clone();
     std::thread::spawn(move || {
         let mut last_event = Instant::now();
         let debounce = std::time::Duration::from_millis(300);
 
-        eprintln!("[pointer] event processor thread running");
+        eprintln!("[pointer] monitoring: event processor running");
         while running.load(Ordering::SeqCst) {
             match rx.recv_timeout(std::time::Duration::from_millis(500)) {
                 Ok(event) => {
                     match event {
-                        AccessibilityEvent::SelectionChanged { .. } | AccessibilityEvent::MouseUp { .. } => {
+                        AccessibilityEvent::SelectionChanged { pid, text } => {
+                            eprintln!("[pointer] monitoring: event SelectionChanged pid={}, text_len={}", pid, text.len());
+                            let now = Instant::now();
+                            if now.duration_since(last_event) < debounce {
+                                eprintln!("[pointer] monitoring: debounced SelectionChanged");
+                                continue;
+                            }
+                            last_event = now;
+                            let _ = app_handle.emit("pointer://selection-detected", &());
+                            eprintln!("[pointer] monitoring: emitted pointer://selection-detected");
+                        }
+                        AccessibilityEvent::MouseUp { x, y } => {
                             let now = Instant::now();
                             if now.duration_since(last_event) < debounce {
                                 continue;
                             }
                             last_event = now;
-                            // Emit event to frontend — frontend calls handle_text_selection on main thread
                             let _ = app_handle.emit("pointer://selection-detected", &());
                         }
                         _ => {}
@@ -122,10 +142,12 @@ pub fn start_accessibility_monitoring(
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    eprintln!("[pointer] monitoring: channel disconnected, stopping");
                     break;
                 }
             }
         }
+        eprintln!("[pointer] monitoring: event processor exiting");
     });
 
     Ok(())
@@ -135,6 +157,7 @@ pub fn start_accessibility_monitoring(
 pub fn stop_accessibility_monitoring(
     state: tauri::State<'_, AccessibilityState>,
 ) -> Result<(), AppError> {
+    eprintln!("[pointer] command: stop_accessibility_monitoring");
     state.running.store(false, Ordering::SeqCst);
     state.provider.stop_monitoring();
     if let Ok(mut guard) = state.event_tx.lock() {
@@ -148,9 +171,13 @@ pub fn get_selection_bounds_cmd(
     state: tauri::State<'_, AccessibilityState>,
     pid: i32,
 ) -> Result<Option<SelectionBounds>, AppError> {
-    state.provider.selection_bounds(pid).map_err(|e| {
+    let result = state.provider.selection_bounds(pid).map_err(|e| {
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
             .message(e)
             .recoverable(true)
-    })
+    });
+    if let Ok(Some(ref b)) = result {
+        eprintln!("[pointer] command: get_selection_bounds pid={} -> ({:.0},{:.0} {:.0}x{:.0})", pid, b.x, b.y, b.width, b.height);
+    }
+    result
 }

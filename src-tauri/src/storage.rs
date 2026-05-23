@@ -91,8 +91,11 @@ impl StorageLayout {
     }
 
     pub fn ensure_dirs(&self) -> Result<(), std::io::Error> {
+        eprintln!("[pointer] storage: ensuring dirs at {:?}", self.root);
         for sub in SUBDIRS {
-            std::fs::create_dir_all(self.root.join(sub))?;
+            let dir = self.root.join(sub);
+            std::fs::create_dir_all(&dir)?;
+            eprintln!("[pointer] storage: ensured {:?}", dir);
         }
         Ok(())
     }

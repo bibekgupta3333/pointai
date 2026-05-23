@@ -47,6 +47,8 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
     let cancelled = false;
     let lastMtime = 0;
 
+    console.log("[pointer] useAgentResult: starting poll loop");
+
     async function poll() {
       try {
         const homeDir = await invoke<string>("get_home_dir");
@@ -55,6 +57,7 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
 
         const mtime = await invoke<number>("check_mtime", { path: jpath });
         if (mtime === 0 || mtime === lastMtime) return;
+        console.log("[pointer] useAgentResult: new result detected (mtime=" + mtime + ")");
         lastMtime = mtime;
 
         const json = await invoke<string>("read_file", { path: jpath });
@@ -74,6 +77,7 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
 
         const resultText = last.result?.output ?? "";
         if (resultText) {
+          console.log("[pointer] useAgentResult: result output_len=" + resultText.length);
           dispatch({ type: "ADD_MESSAGE", role: "assistant", content: resultText, timestamp: Date.now() });
         }
 
@@ -96,13 +100,17 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
               dispatch({ type: "SET_SESSION", sessionId: summary.id, provider: "opencode" });
               dispatch({ type: "SET_STATUS", status: "done", statusText: "Ready" });
             }
-          } catch (e) { console.error("[pointer] session create failed", e); }
+          } catch (e) { console.error("[pointer] useAgentResult: start_session failed", e); }
       } catch { /* no result yet */ }
     }
 
     const interval = setInterval(poll, 800);
     poll();
-    return () => { cancelled = true; clearInterval(interval); };
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      console.log("[pointer] useAgentResult: stopping poll loop");
+    };
   }, [dispatch]);
 }
 
@@ -114,14 +122,18 @@ export function PanelApp() {
   const params = new URLSearchParams(window.location.search);
   const windowMode = params.get("mode");
 
+  console.log("[pointer] PanelApp: render mode=" + windowMode + ", status=" + state.status + ", msgCount=" + state.messages.length);
+
   // All hooks must be before early returns (rules-of-hooks)
   // Restore last session on mount
   useEffect(() => {
+    console.log("[pointer] PanelApp: mounted, mode=" + windowMode);
     let cancelled = false;
     (async () => {
       try {
         const s = await invoke<SessionData>("replay_last_session");
         if (cancelled) return;
+        console.log("[pointer] PanelApp: restored session id=" + s.id + ", msgs=" + (s.messages?.length ?? 0));
         const ctx: ContextInfo = {
           activeApp: s.context.activeApp,
           cursorX: s.context.cursorX,
@@ -135,16 +147,20 @@ export function PanelApp() {
           timestamp: m.timestamp,
         }));
         dispatch({ type: "REPLAY_SESSION", sessionId: s.id, provider: s.provider, context: ctx, messages: msgs });
-      } catch { /* no session */ }
+      } catch { console.log("[pointer] PanelApp: no session to restore"); }
     })();
-    return () => { cancelled = true; };
-  }, [dispatch]);
+    return () => {
+      cancelled = true;
+      console.log("[pointer] PanelApp: unmounting");
+    };
+  }, [dispatch, windowMode]);
 
   // Esc → toggle mini mode
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        invoke("toggle_mini").catch(() => {});
+        console.log("[pointer] PanelApp: ESC pressed -> toggle_mini");
+        invoke("toggle_mini").catch((e) => console.error("[pointer] PanelApp: toggle_mini failed", e));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -154,21 +170,30 @@ export function PanelApp() {
   // All callbacks must be defined before early returns (rules-of-hooks)
   const handleSend = useCallback(
     async (text: string) => {
-      if (!state.sessionId) return;
+      if (!state.sessionId) {
+        console.log("[pointer] PanelApp: send skipped - no session");
+        return;
+      }
+      console.log("[pointer] PanelApp: send msg session=" + state.sessionId + ", text_len=" + text.length);
       dispatch({ type: "ADD_MESSAGE", role: "user", content: text, timestamp: Date.now() });
       dispatch({ type: "SET_STATUS", status: "streaming", statusText: "Thinking..." });
       try {
         await invoke("send_message", { sessionId: state.sessionId, message: text });
-      } catch { /* handled by events */ }
+        console.log("[pointer] PanelApp: send_message returned");
+      } catch (e) { console.error("[pointer] PanelApp: send_message error", e); }
     },
     [state.sessionId, dispatch],
   );
 
   const handleCancel = useCallback(async () => {
-    try { await invoke("cancel_provider"); } catch { /* ignore */ }
+    console.log("[pointer] PanelApp: cancel requested");
+    try { await invoke("cancel_provider"); console.log("[pointer] PanelApp: cancelled"); } catch (e) { console.error("[pointer] PanelApp: cancel failed", e); }
   }, []);
 
-  const handleReset = useCallback(() => dispatch({ type: "RESET" }), [dispatch]);
+  const handleReset = useCallback(() => {
+    console.log("[pointer] PanelApp: reset");
+    dispatch({ type: "RESET" });
+  }, [dispatch]);
 
   const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
 

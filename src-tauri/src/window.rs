@@ -158,6 +158,7 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
     window.on_window_event(move |event| {
         match event {
             tauri::WindowEvent::Moved(pos) => {
+                eprintln!("[pointer] MAIN: moved to ({}, {})", pos.x, pos.y);
                 let storage = crate::storage::StorageLayout::new();
                 if let Ok(mut s) = AppSettings::load(&storage) {
                     s.window_x = Some(pos.x as f64);
@@ -166,6 +167,7 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
                 }
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                eprintln!("[pointer] MAIN: close requested, hiding instead");
                 api.prevent_close();
                 if let Some(bot) = handle.get_webview_window(BOT_LABEL) {
                     let _ = bot.show();
@@ -183,6 +185,7 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
 
 /// ── Floating bot window ──────────────────────────────────────────────
 pub fn create_bot_window(app: &App) -> tauri::Result<()> {
+    eprintln!("[pointer] BOT: creating window");
     let storage = crate::storage::StorageLayout::new();
     let settings = AppSettings::load(&storage).unwrap_or_default();
 
@@ -193,7 +196,10 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
                 .map(|m| m.size().width as f64).unwrap_or(1440.0);
             let sh = app.primary_monitor().ok().flatten()
                 .map(|m| m.size().height as f64).unwrap_or(900.0);
-            (sw - BOT_SIZE - 24.0, (sh - BOT_SIZE) / 2.0)
+            let x = sw - BOT_SIZE - 24.0;
+            let y = (sh - BOT_SIZE) / 2.0;
+            eprintln!("[pointer] BOT: default position ({:.0},{:.0})", x, y);
+            (x, y)
         }
     };
 
@@ -207,9 +213,12 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
         .visible(true)
         .build()?;
 
+    eprintln!("[pointer] BOT: created at ({:.0},{:.0}) {:.0}x{:.0}", bx, by, BOT_SIZE, BOT_SIZE);
+
     let _label = BOT_LABEL.to_string();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Moved(pos) = event {
+            eprintln!("[pointer] BOT: moved to ({}, {})", pos.x, pos.y);
             let storage = crate::storage::StorageLayout::new();
             if let Ok(mut s) = AppSettings::load(&storage) {
                 s.bot_x = Some(pos.x as f64);
@@ -224,8 +233,10 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
 
 /// ── Setup wizard window ────────────────────────────────────────────
 pub fn create_setup_window(app: &App) -> tauri::Result<()> {
+    eprintln!("[pointer] SETUP: creating window");
     // Prevent duplicate windows
     if let Some(window) = app.get_webview_window("setup") {
+        eprintln!("[pointer] SETUP: already exists, focusing");
         let _ = window.set_focus();
         return Ok(());
     }
@@ -237,16 +248,20 @@ pub fn create_setup_window(app: &App) -> tauri::Result<()> {
         .inner_size(360.0, 420.0)
         .build()?;
 
+    eprintln!("[pointer] SETUP: created 360x420");
     Ok(())
 }
 
 /// Toggle bot window visibility.
 #[tauri::command]
 pub fn toggle_bot(app_handle: AppHandle) -> Result<(), String> {
+    eprintln!("[pointer] command: toggle_bot");
     if let Some(window) = app_handle.get_webview_window(BOT_LABEL) {
         let _ = window.hide();
+        eprintln!("[pointer] command: toggle_bot -> hidden");
         Ok(())
     } else {
+        eprintln!("[pointer] command: toggle_bot -> bot window not found");
         Err("Bot window not found".into())
     }
 }
@@ -254,13 +269,17 @@ pub fn toggle_bot(app_handle: AppHandle) -> Result<(), String> {
 /// Show and focus the main panel, hide the bot.
 #[tauri::command]
 pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), String> {
+    eprintln!("[pointer] command: focus_main_panel");
     if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
+        eprintln!("[pointer] command: focus_main_panel -> main shown+focused");
+    } else {
+        eprintln!("[pointer] command: focus_main_panel -> main window not found");
     }
-    // Hide the bot when the panel opens
     if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
         let _ = bot.hide();
+        eprintln!("[pointer] command: focus_main_panel -> bot hidden");
     }
     if app_handle.get_webview_window(WINDOW_LABEL).is_none() {
         return Err("Main window not available".into());
@@ -271,11 +290,14 @@ pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), String> {
 /// Show the bot and hide the main panel.
 #[tauri::command]
 pub fn show_bot(app_handle: AppHandle) -> Result<(), String> {
+    eprintln!("[pointer] command: show_bot");
     if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
         let _ = bot.show();
+        eprintln!("[pointer] command: show_bot -> bot shown");
     }
     if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
         let _ = window.hide();
+        eprintln!("[pointer] command: show_bot -> main hidden");
     }
     Ok(())
 }
@@ -283,6 +305,7 @@ pub fn show_bot(app_handle: AppHandle) -> Result<(), String> {
 /// ── Runtime commands ─────────────────────────────────────────────────
 #[tauri::command]
 pub fn set_window_position(app_handle: AppHandle, x: f64, y: f64) -> Result<(), String> {
+    eprintln!("[pointer] command: set_window_position ({} , {})", x, y);
     let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or("Window not found")?;
     window
         .set_position(PhysicalPosition::new(x as i32, y as i32))
@@ -304,6 +327,7 @@ pub fn toggle_mini(app_handle: AppHandle) -> Result<(), String> {
     let mut settings = AppSettings::load(&storage).map_err(|e| e.to_string())?;
 
     settings.mini_mode = !settings.mini_mode;
+    eprintln!("[pointer] command: toggle_mini -> mini_mode={}", settings.mini_mode);
 
     let (w, h) = if settings.mini_mode {
         (MINI_WIDTH, MINI_HEIGHT)
@@ -332,6 +356,7 @@ pub fn toggle_mini(app_handle: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let _ = settings.save(&storage);
+    eprintln!("[pointer] command: toggle_mini -> resized to {:.0}x{:.0} at ({:.0},{:.0})", w, h, new_x, new_y);
     Ok(())
 }
 
@@ -389,12 +414,15 @@ mod tests {
 
 #[tauri::command]
 pub fn get_screen_size_cmd(app_handle: AppHandle) -> (f64, f64) {
-    screen_size(&app_handle)
+    let (w, h) = screen_size(&app_handle);
+    eprintln!("[pointer] command: get_screen_size -> {:.0}x{:.0}", w, h);
+    (w, h)
 }
 
 #[tauri::command]
 pub fn get_window_position(app_handle: AppHandle) -> Result<(f64, f64), String> {
     let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or("Window not found")?;
     let pos = window.outer_position().map_err(|e| e.to_string())?;
+    eprintln!("[pointer] command: get_window_position -> ({}, {})", pos.x, pos.y);
     Ok((pos.x as f64, pos.y as f64))
 }

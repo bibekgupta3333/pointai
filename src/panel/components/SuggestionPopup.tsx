@@ -41,14 +41,13 @@ export function SuggestionPopup() {
   const resizeToContent = useCallback(() => {
     const el = contentRef.current;
     if (!el) return;
-    // Measure both min-height options: with text and without
     const height = Math.max(60, el.scrollHeight + 4);
     const win = getCurrentWindow();
-    win.setSize(new PhysicalSize(420, height)).catch(() => {});
+    win.setSize(new PhysicalSize(420, height)).catch((e) => console.error("[pointer] SuggestionPopup: resize failed", e));
   }, []);
 
   useEffect(() => {
-    // Ensure popup content starts from top
+    console.log("[pointer] SuggestionPopup: mounted");
     const root = document.getElementById("root");
     if (root) root.style.alignItems = "flex-start";
   }, []);
@@ -63,6 +62,7 @@ export function SuggestionPopup() {
         try {
           const data = await invoke<any>("get_suggestion_data");
           if (data) {
+            console.log("[pointer] SuggestionPopup: got data from poll (attempt " + (i + 1) + "/15) -> " + (data.suggestions?.length ?? 0) + " suggestions");
             setSuggestions(data.suggestions ?? []);
             setSelectedText(data.selected_text ?? "");
             setActiveChip(null);
@@ -80,6 +80,7 @@ export function SuggestionPopup() {
       // Fallback: also listen for event (backward compatibility)
       const cleanup = await listen<ShowEvent>("pointer://suggestion-show", (event) => {
         if (cancelled) return;
+        console.log("[pointer] SuggestionPopup: received suggestion-show event -> " + (event.payload.suggestions?.length ?? 0) + " suggestions");
         setSuggestions(event.payload.suggestions ?? []);
         setSelectedText(event.payload.selectedText ?? "");
         setActiveChip(null);
@@ -90,11 +91,15 @@ export function SuggestionPopup() {
         try {
           const p = await invoke<number>("get_frontmost_pid");
           setPid(p);
-        } catch { /* ignore */ }
+          console.log("[pointer] SuggestionPopup: got frontmost pid=" + p);
+        } catch (e) { console.error("[pointer] SuggestionPopup: get_frontmost_pid failed", e); }
       }
     })();
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      console.log("[pointer] SuggestionPopup: unmounting");
+    };
   }, []);
 
   // Resize after suggestions/text change
@@ -105,6 +110,7 @@ export function SuggestionPopup() {
   }, [suggestions, selectedText, resizeToContent]);
 
   const handleAction = useCallback(async (chip: SuggestionData) => {
+    console.log("[pointer] SuggestionPopup: chip click -> category=" + chip.category + ", isEdit=" + chip.isEditAction);
     setActiveChip(chip.category);
     try {
       await invoke("execute_suggestion", {
@@ -113,20 +119,21 @@ export function SuggestionPopup() {
         selectedText,
         isEditAction: chip.isEditAction ?? false,
       });
+      console.log("[pointer] SuggestionPopup: execute_suggestion succeeded for " + chip.category);
       setDoneChip(chip.category);
       setTimeout(() => {
         const win = getCurrentWindow();
         win.hide().catch(() => {});
       }, 400);
     } catch (e) {
-      console.error("[pointer] suggestion failed", e);
+      console.error("[pointer] SuggestionPopup: execute_suggestion failed", e);
       const win = getCurrentWindow();
       win.hide().catch(() => {});
     }
   }, [pid, selectedText]);
 
   const handleAskPointer = useCallback(async () => {
-    // Open the full panel with the selected text
+    console.log("[pointer] SuggestionPopup: ask pointer clicked");
     try {
       await invoke("execute_suggestion", {
         pid,
@@ -134,7 +141,7 @@ export function SuggestionPopup() {
         selectedText,
         isEditAction: false,
       });
-    } catch { /* handled by execute_suggestion */ }
+    } catch (e) { console.error("[pointer] SuggestionPopup: execute_suggestion failed", e); }
     const win = getCurrentWindow();
     win.hide().catch(() => {});
   }, [pid, selectedText]);

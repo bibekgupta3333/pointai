@@ -22,6 +22,7 @@ pub fn run_provider(
 ) -> Result<String, AppError> {
     let timeout = Duration::from_secs(timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS));
     let start = Instant::now();
+    eprintln!("[pointer] provider: run_producer start, timeout={}s", timeout.as_secs());
 
     let stdout = child.stdout.take().ok_or_else(|| {
         AppError::new(codes::PROVIDER_NO_STDOUT)
@@ -94,6 +95,7 @@ pub fn run_provider(
     }
 
     let _ = child.wait();
+    eprintln!("[pointer] provider: run_provider done in {:.1}s, output_len={}", start.elapsed().as_secs_f64(), full_output.len());
     Ok(full_output)
 }
 

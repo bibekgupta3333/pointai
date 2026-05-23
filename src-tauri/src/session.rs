@@ -173,6 +173,7 @@ pub fn save_session(storage: &StorageLayout, session: &Session) -> Result<(), Ap
 pub fn load_session(storage: &StorageLayout, id: &str) -> Result<Session, AppError> {
     let path = storage.session_file(id);
     if !path.exists() {
+        eprintln!("[pointer] session: load_session id={} -> not found at {:?}", id, path);
         return Err(AppError::new(codes::SESSION_NOT_FOUND)
             .message(format!("Session {} not found", id))
             .recoverable(true));
@@ -183,24 +184,28 @@ pub fn load_session(storage: &StorageLayout, id: &str) -> Result<Session, AppErr
             .recoverable(true)
             .debug(format!("read {:?}: {}", path, e))
     })?;
-    serde_json::from_str::<Session>(&content).map_err(|e| {
+    let session = serde_json::from_str::<Session>(&content).map_err(|e| {
         AppError::new("SESSION_CORRUPT")
             .message("Session file is corrupted")
             .recoverable(false)
             .debug(format!("parse {:?}: {}", path, e))
-    })
+    })?;
+    eprintln!("[pointer] session: load_session id={} -> {} msgs, status={:?}", id, session.messages.len(), session.status);
+    Ok(session)
 }
 
 pub fn load_last_session(storage: &StorageLayout) -> Result<Session, AppError> {
     match load_index(storage) {
         Ok(entries) => {
             if let Some(latest) = entries.first() {
+                eprintln!("[pointer] session: load_last_session -> id={} from index", latest.id);
                 return load_session(storage, &latest.id);
             }
         }
         Err(_) => {
             if let Ok(entries) = rebuild_index(storage) {
                 if let Some(latest) = entries.first() {
+                    eprintln!("[pointer] session: load_last_session -> id={} from rebuild", latest.id);
                     return load_session(storage, &latest.id);
                 }
             }
@@ -208,9 +213,11 @@ pub fn load_last_session(storage: &StorageLayout) -> Result<Session, AppError> {
     }
     if let Ok(entries) = rebuild_index(storage) {
         if let Some(latest) = entries.first() {
+            eprintln!("[pointer] session: load_last_session -> id={} from rebuild(2)", latest.id);
             return load_session(storage, &latest.id);
         }
     }
+    eprintln!("[pointer] session: load_last_session -> no sessions found");
     Err(AppError::new(codes::SESSION_NOT_FOUND)
         .message("No sessions found")
         .recoverable(true))
@@ -224,16 +231,19 @@ pub fn list_sessions(
     match load_index(storage) {
         Ok(mut entries) => {
             entries.truncate(limit);
+            eprintln!("[pointer] session: list_sessions -> {} entries (limit={})", entries.len(), limit);
             Ok(entries)
         }
         Err(_) => rebuild_index(storage).map(|mut e| {
             e.truncate(limit);
+            eprintln!("[pointer] session: list_sessions -> {} after rebuild (limit={})", e.len(), limit);
             e
         }),
     }
 }
 
 pub fn clear_history(storage: &StorageLayout, scope: &str) -> Result<(), AppError> {
+    eprintln!("[pointer] session: clear_history scope={}", scope);
     let sessions_dir = storage.sessions();
     let captures_dir = storage.captures();
     let logs_dir = storage.logs();
@@ -263,6 +273,7 @@ pub fn clear_history(storage: &StorageLayout, scope: &str) -> Result<(), AppErro
                     .recoverable(true)
                     .debug(e.to_string())
             })?;
+            eprintln!("[pointer] session: clear_history -> cleared {:?}", dir);
         }
     }
     Ok(())

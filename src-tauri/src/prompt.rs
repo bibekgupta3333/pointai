@@ -10,10 +10,12 @@ const MAX_MESSAGE_LENGTH: usize = 2000;
 /// Build a complete prompt from a session, using mode-appropriate template
 /// and safe truncation at every level.
 pub fn build_prompt(session: &Session) -> String {
-    match session.mode {
+    let prompt = match session.mode {
         CaptureMode::Region => build_region_prompt(session),
         _ => build_text_prompt(session),
-    }
+    };
+    eprintln!("[pointer] prompt: build_prompt mode={:?}, prompt_len={}", session.mode, prompt.len());
+    prompt
 }
 
 /// ── Templates ────────────────────────────────────────────────────────

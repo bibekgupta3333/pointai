@@ -52,14 +52,17 @@ pub struct AppInit {
 
 #[tauri::command]
 pub fn initialize_app() -> Result<AppInit, AppError> {
+    eprintln!("[pointer] command: initialize_app");
     let storage = StorageLayout::new();
     storage.ensure_dirs().map_err(|e| {
+        eprintln!("[pointer] command: initialize_app -> storage setup failed: {:?}", e);
         AppError::new(codes::STORAGE_SETUP_FAILED)
             .message("Could not create Pointer storage directories")
             .recoverable(true).debug(format!("{:?}", e))
     })?;
     let settings = AppSettings::load(&storage)?;
     let providers = provider::detect_providers();
+    eprintln!("[pointer] command: initialize_app -> {} providers, active={}", providers.len(), settings.active_provider);
     Ok(AppInit {
         version: env!("CARGO_PKG_VERSION").to_string(),
         storage_dir: storage.root().to_string_lossy().to_string(),
@@ -71,7 +74,9 @@ pub fn initialize_app() -> Result<AppInit, AppError> {
 
 #[tauri::command]
 pub fn redact_text(text: String, patterns: Vec<String>) -> String {
-    security::redact_sensitive(&text, &patterns)
+    eprintln!("[pointer] command: redact_text ({} bytes, {} patterns)", text.len(), patterns.len());
+    let result = security::redact_sensitive(&text, &patterns);
+    result
 }
 
 // ── Session commands ─────────────────────────────────────────────
@@ -81,6 +86,7 @@ pub fn start_session(
     context: CapturedContext,
     prompt: Option<String>,
 ) -> Result<session::SessionSummary, AppError> {
+    eprintln!("[pointer] command: start_session mode={:?}, prompt={}", context.mode, prompt.as_ref().map(|p| p.len() > 0).unwrap_or(false));
     let storage = StorageLayout::new();
     let settings = AppSettings::load(&storage)?;
     let now = now_secs();
@@ -111,26 +117,43 @@ pub fn start_session(
         created_at: now,
         updated_at: now,
     };
+    eprintln!("[pointer] command: start_session -> id={}, provider={}", session.id, session.provider);
     session::save_session(&storage, &session)?;
     Ok(to_summary(&session))
 }
 
 #[tauri::command]
 pub fn replay_last_session() -> Result<Session, AppError> {
+    eprintln!("[pointer] command: replay_last_session");
     let storage = StorageLayout::new();
-    session::load_last_session(&storage)
+    let result = session::load_last_session(&storage);
+    match &result {
+        Ok(s) => eprintln!("[pointer] command: replay_last_session -> id={}, mode={:?}", s.id, s.mode),
+        Err(e) => eprintln!("[pointer] command: replay_last_session -> error: {}", e),
+    }
+    result
 }
 
 #[tauri::command]
 pub fn list_sessions(limit: Option<u32>) -> Result<Vec<session::SessionSummary>, AppError> {
+    eprintln!("[pointer] command: list_sessions limit={:?}", limit);
     let storage = StorageLayout::new();
-    session::list_sessions(&storage, limit.map(|l| l as usize))
+    let result = session::list_sessions(&storage, limit.map(|l| l as usize));
+    if let Ok(ref sessions) = result {
+        eprintln!("[pointer] command: list_sessions -> {} sessions returned", sessions.len());
+    }
+    result
 }
 
 #[tauri::command]
 pub fn clear_history(scope: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: clear_history scope={}", scope);
     let storage = StorageLayout::new();
-    session::clear_history(&storage, &scope)
+    let result = session::clear_history(&storage, &scope);
+    if result.is_ok() {
+        eprintln!("[pointer] command: clear_history -> done");
+    }
+    result
 }
 
 // ── Context capture commands ─────────────────────────────────────
@@ -139,6 +162,7 @@ use crate::context::get_mouse_position;
 
 #[tauri::command]
 pub fn capture_context(mode: String) -> Result<CapturedContext, AppError> {
+    eprintln!("[pointer] command: capture_context mode={}", mode);
     let storage = StorageLayout::new();
     let capture_mode = match mode.as_str() {
         "text" => CaptureMode::Text,
@@ -148,18 +172,29 @@ pub fn capture_context(mode: String) -> Result<CapturedContext, AppError> {
             .message("Mode must be one of: text, region, clipboard")
             .recoverable(true)),
     };
-    context::capture_context(&storage, capture_mode)
+    let result = context::capture_context(&storage, capture_mode);
+    if let Ok(ref ctx) = result {
+        eprintln!("[pointer] command: capture_context -> app={}, text_len={}", ctx.active_app, ctx.selected_text.len());
+    }
+    result
 }
 
 #[tauri::command]
 pub fn capture_region(sound: Option<bool>) -> Result<String, AppError> {
+    eprintln!("[pointer] command: capture_region sound={:?}", sound);
     let storage = StorageLayout::new();
-    context::capture_region(&storage, sound.unwrap_or(false))
+    let result = context::capture_region(&storage, sound.unwrap_or(false));
+    if let Ok(ref path) = result {
+        eprintln!("[pointer] command: capture_region -> saved to {}", path);
+    }
+    result
 }
 
 #[tauri::command]
 pub fn get_cursor_position_cmd() -> Result<(f64, f64), AppError> {
-    Ok(get_mouse_position())
+    let pos = get_mouse_position();
+    eprintln!("[pointer] command: get_cursor_position -> ({:.0},{:.0})", pos.0, pos.1);
+    Ok(pos)
 }
 
 // ── Diagnostics ──────────────────────────────────────────────────
@@ -182,10 +217,11 @@ pub struct Diagnostics {
 pub fn get_diagnostics(
     state: tauri::State<'_, provider::ProviderState>,
 ) -> Result<Diagnostics, AppError> {
+    eprintln!("[pointer] command: get_diagnostics");
     let storage = StorageLayout::new();
     let settings = AppSettings::load(&storage)?;
     let last_session = session::load_last_session(&storage).ok();
-    Ok(Diagnostics {
+    let diag = Diagnostics {
         version: env!("CARGO_PKG_VERSION").to_string(),
         storage_root: storage.root().to_string_lossy().to_string(),
         available_providers: provider::detect_providers(),
@@ -195,18 +231,23 @@ pub fn get_diagnostics(
         last_session_message_count: last_session.as_ref().map(|s| s.messages.len()),
         active_request_session: state.active_session_id(),
         app_settings: settings,
-    })
+    };
+    eprintln!("[pointer] command: get_diagnostics -> version={}, active_provider={}", diag.version, diag.active_provider);
+    Ok(diag)
 }
 
 // ── Provider commands ────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_provider_status() -> Vec<provider::ProviderInfo> {
-    provider::detect_providers()
+    let providers = provider::detect_providers();
+    eprintln!("[pointer] command: get_provider_status -> {} providers", providers.len());
+    providers
 }
 
 #[tauri::command]
 pub fn set_provider(provider_id: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: set_provider -> {}", provider_id);
     let storage = StorageLayout::new();
     let mut settings = AppSettings::load(&storage)?;
     settings.active_provider = provider_id;
@@ -217,6 +258,7 @@ pub fn set_provider(provider_id: String) -> Result<(), AppError> {
 pub fn cancel_provider(
     state: tauri::State<'_, provider::ProviderState>,
 ) -> Result<(), AppError> {
+    eprintln!("[pointer] command: cancel_provider");
     state.cancel_current();
     Ok(())
 }
@@ -228,6 +270,7 @@ pub async fn send_message(
     session_id: String,
     message: String,
 ) -> Result<String, AppError> {
+    eprintln!("[pointer] command: send_message session={}, msg_len={}", session_id, message.len());
     let storage = StorageLayout::new();
 
     let mut session = session::load_session(&storage, &session_id)?;
@@ -248,6 +291,7 @@ pub async fn send_message(
     match info {
         Some(p) if p.available => {}
         _ => {
+            eprintln!("[pointer] command: send_message -> provider '{}' not available", provider_id);
             return Err(AppError::new(codes::PROVIDER_NOT_FOUND)
                 .message(format!("Provider '{}' is not available — check API key", provider_id))
                 .suggest(vec!["Install the provider CLI", "Set an API key", "Switch to a different provider"])
@@ -256,6 +300,7 @@ pub async fn send_message(
     }
 
     let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
+        eprintln!("[pointer] command: send_message -> no adapter for {}", provider_id);
         AppError::new(codes::UNSUPPORTED_PROVIDER)
             .message(format!("Provider '{}' has no adapter in this version", provider_id))
             .recoverable(true)
@@ -267,17 +312,21 @@ pub async fn send_message(
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
     state.set_active(session_id.clone(), cancel_flag.clone());
+    eprintln!("[pointer] command: send_message -> provider={}, model={}, kind={:?}", provider_id, model, adapter.kind());
 
     let result = match adapter.kind() {
         provider::ProviderKind::Cli => {
             let mut cmd = adapter.build_command(&prompt);
             let cmd_str = cmd.get_program().to_string_lossy().to_string();
+            eprintln!("[pointer] command: send_message -> spawning CLI: {}", cmd_str);
             if !security::is_allowed_command(&cmd_str) {
+                eprintln!("[pointer] command: send_message -> command not allowed: {}", cmd_str);
                 return Err(AppError::new("COMMAND_NOT_ALLOWED")
                     .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
                     .recoverable(true));
             }
             let child = cmd.spawn().map_err(|e| {
+                eprintln!("[pointer] command: send_message -> spawn failed: {}", e);
                 AppError::new(codes::PROVIDER_SPAWN_FAILED)
                     .message(format!("Failed to start {}", provider_id))
                     .debug(e.to_string()).recoverable(true)
@@ -289,6 +338,7 @@ pub async fn send_message(
         provider::ProviderKind::HttpApi => {
             let creds = provider::credentials::CredentialsStore::new();
             let api_key = creds.get(&provider_id).ok_or_else(|| {
+                eprintln!("[pointer] command: send_message -> no API key for {}", provider_id);
                 AppError::new("CREDENTIAL_NOT_SET")
                     .message(format!("No API key configured for {}", provider_id))
                     .suggest(vec![
@@ -304,7 +354,7 @@ pub async fn send_message(
             })?;
 
             if adapter.supports_agent_mode() {
-                // Agent mode: use the agent loop with tools
+                eprintln!("[pointer] command: send_message -> agent mode");
                 let started_at = std::time::Instant::now();
                 let _ = app_handle.emit(
                     crate::events::EVENT_PROVIDER_START,
@@ -336,6 +386,7 @@ pub async fn send_message(
                 let elapsed = started_at.elapsed().as_secs_f64();
                 match &agent_result {
                     Ok(output) => {
+                        eprintln!("[pointer] command: send_message -> agent done in {:.1}s, output_len={}", elapsed, output.len());
                         let _ = app_handle.emit(
                             crate::events::EVENT_PROVIDER_DONE,
                             &provider::DonePayload {
@@ -346,6 +397,7 @@ pub async fn send_message(
                         );
                     }
                     Err(err) => {
+                        eprintln!("[pointer] command: send_message -> agent error: {}", err);
                         let _ = app_handle.emit(
                             crate::events::EVENT_PROVIDER_ERROR,
                             &provider::ErrorPayload {
@@ -358,7 +410,7 @@ pub async fn send_message(
                 }
                 agent_result
             } else {
-                // Simple chat mode (no tools)
+                eprintln!("[pointer] command: send_message -> simple chat mode");
                 let request = adapter.build_chat_request(&prompt, &model, &api_key);
                 provider::run_api_provider_with_events(
                     request, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
@@ -372,6 +424,7 @@ pub async fn send_message(
     match result {
         Ok(response) => {
             let trimmed = response.trim().to_string();
+            eprintln!("[pointer] command: send_message -> success, response_len={}", trimmed.len());
             let now = now_secs();
             session.status = self::SessionStatus::Complete;
             session.messages.push(Message {
@@ -389,7 +442,10 @@ pub async fn send_message(
 
             Ok(trimmed)
         }
-        Err(e) => Err(e),
+        Err(e) => {
+            eprintln!("[pointer] command: send_message -> failed: {}", e);
+            Err(e)
+        }
     }
 }
 
@@ -397,42 +453,61 @@ pub async fn send_message(
 
 #[tauri::command]
 pub fn get_credential_status(provider_id: String) -> provider::CredentialStatus {
+    eprintln!("[pointer] command: get_credential_status provider={}", provider_id);
     let creds = provider::credentials::CredentialsStore::new();
-    creds.status(&provider_id)
+    let status = creds.status(&provider_id);
+    eprintln!("[pointer] command: get_credential_status -> {:?}", status);
+    status
 }
 
 #[tauri::command]
 pub fn set_credential(provider_id: String, key: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: set_credential provider={}, key_len={}", provider_id, key.len());
     let creds = provider::credentials::CredentialsStore::new();
-    creds.set(&provider_id, &key).map_err(|e| {
+    let result = creds.set(&provider_id, &key).map_err(|e| {
+        eprintln!("[pointer] command: set_credential -> failed: {}", e);
         AppError::new("CREDENTIAL_SAVE_FAILED")
             .message("Failed to save API key")
             .debug(e)
             .recoverable(true)
-    })
+    });
+    if result.is_ok() {
+        eprintln!("[pointer] command: set_credential -> saved");
+    }
+    result
 }
 
 #[tauri::command]
 pub fn delete_credential(provider_id: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: delete_credential provider={}", provider_id);
     let creds = provider::credentials::CredentialsStore::new();
-    creds.delete(&provider_id).map_err(|e| {
+    let result = creds.delete(&provider_id).map_err(|e| {
+        eprintln!("[pointer] command: delete_credential -> failed: {}", e);
         AppError::new("CREDENTIAL_DELETE_FAILED")
             .message("Failed to delete API key")
             .debug(e)
             .recoverable(true)
-    })
+    });
+    if result.is_ok() {
+        eprintln!("[pointer] command: delete_credential -> deleted");
+    }
+    result
 }
 
 #[tauri::command]
 pub fn get_masked_credential(provider_id: String) -> Option<String> {
+    eprintln!("[pointer] command: get_masked_credential provider={}", provider_id);
     let creds = provider::credentials::CredentialsStore::new();
-    creds.masked_key(&provider_id)
+    let masked = creds.masked_key(&provider_id);
+    eprintln!("[pointer] command: get_masked_credential -> present={}", masked.is_some());
+    masked
 }
 
 // ── System commands ─────────────────────────────────────────────
 
 #[tauri::command]
 pub fn open_system_settings(pane: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: open_system_settings pane={}", pane);
     let url = match pane.as_str() {
         "accessibility" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
         "security" => "x-apple.systempreferences:com.apple.preference.security",
@@ -442,10 +517,12 @@ pub fn open_system_settings(pane: String) -> Result<(), AppError> {
         .arg(url)
         .spawn()
         .map_err(|e| {
+            eprintln!("[pointer] command: open_system_settings -> failed: {}", e);
             AppError::new("OPEN_SETTINGS_FAILED")
                 .message("Could not open System Settings")
                 .debug(e.to_string())
         })?;
+    eprintln!("[pointer] command: open_system_settings -> opened");
     Ok(())
 }
 
@@ -453,16 +530,21 @@ pub fn open_system_settings(pane: String) -> Result<(), AppError> {
 
 #[tauri::command]
 pub fn get_provider_models(provider_id: String) -> Result<Vec<provider::ModelInfo>, AppError> {
+    eprintln!("[pointer] command: get_provider_models provider={}", provider_id);
     let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
+        eprintln!("[pointer] command: get_provider_models -> unknown provider");
         AppError::new(codes::UNSUPPORTED_PROVIDER)
             .message(format!("Unknown provider: {}", provider_id))
             .recoverable(true)
     })?;
-    Ok(adapter.available_models().to_vec())
+    let models = adapter.available_models();
+    eprintln!("[pointer] command: get_provider_models -> {} models", models.len());
+    Ok(models.to_vec())
 }
 
 #[tauri::command]
 pub fn set_model(provider_id: String, model_id: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: set_model provider={}, model={}", provider_id, model_id);
     let storage = StorageLayout::new();
     let mut settings = AppSettings::load(&storage)?;
     settings.provider_models.insert(provider_id, model_id);
@@ -471,25 +553,30 @@ pub fn set_model(provider_id: String, model_id: String) -> Result<(), AppError> 
 
 #[tauri::command]
 pub fn ping_provider(provider_id: String) -> Result<bool, AppError> {
+    eprintln!("[pointer] command: ping_provider provider={}", provider_id);
     let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
+        eprintln!("[pointer] command: ping_provider -> unknown provider");
         AppError::new(codes::UNSUPPORTED_PROVIDER)
             .message(format!("Unknown provider: {}", provider_id))
             .recoverable(true)
     })?;
 
     if adapter.kind() == provider::ProviderKind::Cli {
-        // CLI providers: check binary exists
-        Ok(provider::detect_providers()
+        let available = provider::detect_providers()
             .iter()
             .find(|p| p.id == provider_id)
             .map(|p| p.available)
-            .unwrap_or(false))
+            .unwrap_or(false);
+        eprintln!("[pointer] command: ping_provider -> CLI available={}", available);
+        Ok(available)
     } else {
-        // HTTP providers: make a lightweight API call
         let creds = provider::credentials::CredentialsStore::new();
         let api_key = match creds.get(&provider_id) {
             Some(k) => k,
-            None => return Ok(false),
+            None => {
+                eprintln!("[pointer] command: ping_provider -> no API key");
+                return Ok(false);
+            }
         };
         let request = adapter.build_chat_request("ping", adapter.default_model(), &api_key);
 
@@ -505,7 +592,9 @@ pub fn ping_provider(provider_id: String) -> Result<bool, AppError> {
         req = req.body(serde_json::to_string(&request.body).unwrap_or_default());
 
         let response = req.send();
-        Ok(response.is_ok() && response.unwrap().status().is_success())
+        let ok = response.is_ok() && response.unwrap().status().is_success();
+        eprintln!("[pointer] command: ping_provider -> HTTP ping result={}", ok);
+        Ok(ok)
     }
 }
 

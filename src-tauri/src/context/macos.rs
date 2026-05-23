@@ -18,7 +18,8 @@ pub fn get_mouse_position() -> (f64, f64) {
 }
 
 pub fn get_clipboard() -> String {
-    arboard::Clipboard::new().ok().and_then(|mut cb| cb.get_text().ok()).unwrap_or_default()
+    let text = arboard::Clipboard::new().ok().and_then(|mut cb| cb.get_text().ok()).unwrap_or_default();
+    text
 }
 
 pub fn get_active_app() -> (String, String) {
@@ -49,6 +50,7 @@ pub fn capture_region_interactive(
     storage: &StorageLayout,
     sound: bool,
 ) -> Result<String, AppError> {
+    eprintln!("[pointer] context: capture_region_interactive sound={}", sound);
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -64,6 +66,7 @@ pub fn capture_region_interactive(
     cmd.arg(&path);
 
     let status = cmd.status().map_err(|e| {
+        eprintln!("[pointer] context: capture_region -> screencapture spawn failed: {}", e);
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
             .message("Failed to launch screencapture — may need Screen Recording permission")
             .recoverable(true)
@@ -71,17 +74,20 @@ pub fn capture_region_interactive(
     })?;
 
     if !status.success() {
+        eprintln!("[pointer] context: capture_region -> screencapture returned status={:?}", status.code());
         return Err(AppError::new(codes::REGION_CAPTURE_FAILED)
             .message("Screencapture returned an error — may need Screen Recording permission")
             .recoverable(true));
     }
 
     if !path.exists() {
+        eprintln!("[pointer] context: capture_region -> no file (cancelled)");
         return Err(AppError::new(codes::REGION_CANCELLED)
             .message("Region capture was cancelled")
             .recoverable(true));
     }
 
+    eprintln!("[pointer] context: capture_region -> saved to {:?}", path);
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -103,6 +109,9 @@ pub fn capture_text_context(mode: CaptureMode) -> Result<CapturedContext, AppErr
         }
         _ => (String::new(), CS::Manual),
     };
+
+    eprintln!("[pointer] context: capture_text_context mode={:?}, app={}, text_len={}, cursor=({:.0},{:.0})",
+        mode, app_name, selected_text.len(), cursor_x, cursor_y);
 
     Ok(CapturedContext {
         mode,

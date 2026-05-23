@@ -88,6 +88,7 @@ impl AppSettings {
         let path = storage.settings();
         if !path.exists() {
             let settings = Self::default();
+            eprintln!("[pointer] settings: load -> no file, creating defaults (active={})", settings.active_provider);
             settings.save(storage)?;
             return Ok(settings);
         }
@@ -98,8 +99,12 @@ impl AppSettings {
                 .debug(format!("read {:?}: {}", path, e))
         })?;
         match serde_json::from_str::<Self>(&content) {
-            Ok(s) => Ok(s),
+            Ok(s) => {
+                eprintln!("[pointer] settings: load -> active={}, dock={:?}", s.active_provider, s.dock);
+                Ok(s)
+            }
             Err(_) => {
+                eprintln!("[pointer] settings: load -> corrupted, resetting to defaults");
                 let settings = Self::default();
                 settings.save(storage)?;
                 Ok(settings)
@@ -119,7 +124,9 @@ impl AppSettings {
                 .message("Failed to write settings file")
                 .recoverable(true)
                 .debug(format!("write {:?}: {}", path, e))
-        })
+        })?;
+        eprintln!("[pointer] settings: saved to {:?}", path);
+        Ok(())
     }
 }
 

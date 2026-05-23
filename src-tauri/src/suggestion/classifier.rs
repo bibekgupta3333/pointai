@@ -8,10 +8,12 @@ pub fn classify(text: &str) -> Vec<SuggestionCategory> {
     let text = text.trim();
 
     if text.len() < 3 {
-        return vec![SuggestionCategory::AskAbout];
+        let categories = vec![SuggestionCategory::AskAbout];
+        eprintln!("[pointer] classifier: text too short ({}b) -> 1 category", text.len());
+        return categories;
     }
 
-    // Code detection (has language-specific patterns)
+    // Code detection
     if contains_code(text) {
         results.push(SuggestionCategory::ExplainCode);
         if could_have_bug(text) {
@@ -19,7 +21,7 @@ pub fn classify(text: &str) -> Vec<SuggestionCategory> {
         }
     }
 
-    // Grammar/spelling detection (non-code text)
+    // Grammar/spelling detection
     if !contains_code(text) {
         let grammar_level = grammar_issue_score(text);
         if grammar_level >= 2 {
@@ -72,6 +74,7 @@ pub fn classify(text: &str) -> Vec<SuggestionCategory> {
     results.dedup_by(|a, b| a == b);
     results.truncate(4);
     results.push(SuggestionCategory::AskAbout);
+    eprintln!("[pointer] classifier: text({}b) -> {} categories: {:?}", text.len(), results.len(), results.iter().map(|c| format!("{:?}", c)).collect::<Vec<_>>());
     results
 }
 

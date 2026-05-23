@@ -79,34 +79,39 @@ pub fn handle_text_selection(
     state: tauri::State<'_, accessibility::commands::AccessibilityState>,
     suggestion_state: tauri::State<'_, SuggestionState>,
 ) -> Result<SuggestionResponse, AppError> {
+    eprintln!("[pointer] suggestion: handle_text_selection");
     let pid = state
         .provider
         .frontmost_pid()
         .ok_or_else(|| {
+            eprintln!("[pointer] suggestion: handle_text_selection -> no frontmost PID");
             AppError::new(codes::CONTEXT_CAPTURE_FAILED)
                 .message("Could not determine frontmost app")
                 .recoverable(true)
         })?;
 
-    // Suppress in password fields
     if state.provider.is_secure_field(pid).unwrap_or(false) {
+        eprintln!("[pointer] suggestion: handle_text_selection -> secure field, suppressing");
         return Err(AppError::new("SECURE_FIELD")
             .message("Selection is in a password field — suggestion suppressed")
             .recoverable(true));
     }
 
     let text = state.provider.selected_text(pid).map_err(|e| {
+        eprintln!("[pointer] suggestion: handle_text_selection -> selected_text error: {}", e);
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
             .message(e)
             .recoverable(true)
     })?
     .ok_or_else(|| {
+        eprintln!("[pointer] suggestion: handle_text_selection -> no text selected");
         AppError::new("NO_SELECTION")
             .message("No text selected")
             .recoverable(true)
     })?;
 
-    // Use selection bounds if available, otherwise fall back to screen center
+    eprintln!("[pointer] suggestion: handle_text_selection -> text({}b) from pid={}", text.len(), pid);
+
     let bounds = match state.provider.selection_bounds(pid) {
         Ok(Some(b)) => b,
         _ => fallback_bounds(&app_handle),
@@ -120,8 +125,8 @@ pub fn handle_text_selection(
     };
 
     let response = compute_suggestions(&request, screen_size(&app_handle));
+    eprintln!("[pointer] suggestion: compute -> {} suggestions at ({:.0},{:.0})", response.suggestions.len(), response.popup_x, response.popup_y);
 
-    // Open or reposition the suggestion popup window
     let _ = show_suggestion_window(&app_handle, &response, &suggestion_state);
 
     Ok(response)
@@ -134,24 +139,27 @@ pub fn trigger_selection_via_clipboard(
     state: tauri::State<'_, accessibility::commands::AccessibilityState>,
     suggestion_state: tauri::State<'_, SuggestionState>,
 ) -> Result<SuggestionResponse, AppError> {
+    eprintln!("[pointer] suggestion: trigger_selection_via_clipboard");
     let pid = state.provider.frontmost_pid()
         .or_else(|| accessibility::macos::frontmost_pid_impl())
         .ok_or_else(|| {
+            eprintln!("[pointer] suggestion: trigger -> no frontmost PID");
             AppError::new(codes::CONTEXT_CAPTURE_FAILED)
                 .message("Could not determine frontmost app")
                 .recoverable(true)
         })?;
 
-    // Try AX API first (silent), fall back to clipboard (may beep)
     let text = state.provider.selected_text(pid).ok().flatten()
         .or_else(|| accessibility::macos::read_selected_text_via_clipboard())
         .ok_or_else(|| {
+            eprintln!("[pointer] suggestion: trigger -> no text (AX+clipboard both failed)");
             AppError::new("NO_SELECTION")
                 .message("No text selected or clipboard read failed")
                 .recoverable(true)
         })?;
 
-    // Position near cursor if available, otherwise fall back to AX bounds or screen center
+    eprintln!("[pointer] suggestion: trigger -> text({}b) from pid={}", text.len(), pid);
+
     let bounds = cursor_position_bounds()
         .or_else(|| {
             state
@@ -170,6 +178,7 @@ pub fn trigger_selection_via_clipboard(
     };
 
     let response = compute_suggestions(&request, screen_size(&app_handle));
+    eprintln!("[pointer] suggestion: trigger -> {} suggestions", response.suggestions.len());
 
     let _ = show_suggestion_window(&app_handle, &response, &suggestion_state);
 
@@ -177,12 +186,13 @@ pub fn trigger_selection_via_clipboard(
 }
 
 /// IPC command — popup calls this on mount to get stored suggestion data.
-/// Returns None if no data yet (popup retries up to 15× at 100ms intervals).
 #[tauri::command]
 pub fn get_suggestion_data(
     state: tauri::State<'_, SuggestionState>,
 ) -> Result<Option<SuggestionResponse>, String> {
-    Ok(state.take())
+    let data = state.take();
+    eprintln!("[pointer] suggestion: get_suggestion_data -> present={}", data.is_some());
+    Ok(data)
 }
 
 /// Called when user clicks a suggestion chip.
@@ -195,25 +205,27 @@ pub fn execute_suggestion(
     selected_text: String,
     is_edit_action: bool,
 ) -> Result<(), AppError> {
+    eprintln!("[pointer] suggestion: execute_suggestion pid={}, is_edit={}, template_len={}", pid, is_edit_action, prompt_template.len());
     let prompt = format!("{}{}", prompt_template, selected_text);
 
     if is_edit_action {
-        // In-place edit mode: send to provider, get result, replace text
-        // Use the active provider
         let storage = crate::storage::StorageLayout::new();
         let settings = crate::settings::AppSettings::load(&storage)?;
         let provider_id = settings.active_provider.clone();
         let adapter = crate::provider::get_adapter(&provider_id).ok_or_else(|| {
+            eprintln!("[pointer] suggestion: execute -> no adapter for {}", provider_id);
             AppError::new(codes::UNSUPPORTED_PROVIDER)
                 .message(format!("Provider '{}' not available", provider_id))
                 .recoverable(true)
         })?;
 
         let model = crate::provider::resolve_model(&provider_id, &settings.provider_models);
+        eprintln!("[pointer] suggestion: execute -> provider={}, model={}, prompt_len={}", provider_id, model, prompt.len());
         let result = match adapter.kind() {
             crate::provider::ProviderKind::Cli => {
                 let mut cmd = adapter.build_command(&prompt);
                 let child = cmd.spawn().map_err(|e| {
+                    eprintln!("[pointer] suggestion: execute -> spawn failed: {}", e);
                     AppError::new(codes::PROVIDER_SPAWN_FAILED)
                         .message(e.to_string())
                         .recoverable(true)
@@ -224,6 +236,7 @@ pub fn execute_suggestion(
             crate::provider::ProviderKind::HttpApi => {
                 let creds = crate::provider::credentials::CredentialsStore::new();
                 let api_key = creds.get(&provider_id).ok_or_else(|| {
+                    eprintln!("[pointer] suggestion: execute -> no API key for {}", provider_id);
                     AppError::new("CREDENTIAL_NOT_SET")
                         .message(format!("No API key for {}", provider_id))
                         .recoverable(true)
@@ -231,7 +244,6 @@ pub fn execute_suggestion(
                 let request = adapter.build_chat_request(&prompt, &model, &api_key);
                 let _cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let (_tx, _rx) = std::sync::mpsc::channel::<String>();
-                // Non-streaming call for quick edit — just get the full response
                 let client = reqwest::blocking::Client::builder()
                     .timeout(std::time::Duration::from_secs(15))
                     .build()
@@ -244,9 +256,11 @@ pub fn execute_suggestion(
                 }
                 req = req.body(body_str);
                 let resp = req.send().map_err(|e| {
+                    eprintln!("[pointer] suggestion: execute -> API error: {}", e);
                     AppError::new("API_ERROR").message(e.to_string()).recoverable(true)
                 })?;
                 if !resp.status().is_success() {
+                    eprintln!("[pointer] suggestion: execute -> API returned {}", resp.status());
                     return Err(AppError::new("API_ERROR")
                         .message(format!("API returned {}", resp.status())).recoverable(true));
                 }
@@ -256,26 +270,25 @@ pub fn execute_suggestion(
         };
 
         let new_text = result?.trim().to_string();
+        eprintln!("[pointer] suggestion: execute -> provider returned {}b", new_text.len());
         if !new_text.is_empty() {
             state.provider.replace_selected_text(pid, &new_text).map_err(|e| {
+                eprintln!("[pointer] suggestion: execute -> replace failed: {}", e);
                 AppError::new("REPLACE_FAILED")
                     .message(e)
                     .recoverable(true)
             })?;
+            eprintln!("[pointer] suggestion: execute -> text replaced in app");
         }
 
-        // Hide the suggestion popup
         let _ = hide_suggestion_window(&app_handle);
 
-        // Show success toast
         let toast_msg = format!("Fixed {} words", new_text.split_whitespace().count());
         let _ = show_toast_window(&app_handle, &toast_msg);
 
         Ok(())
     } else {
-        // Open the full panel for conversation
-        // Currently: just replace text with a placeholder for the panel
-        // Future: open main panel with the prompt pre-filled
+        eprintln!("[pointer] suggestion: execute -> opening panel with prompt");
         let _ = app_handle.emit(
             crate::events::EVENT_STATE,
             &serde_json::json!({
@@ -291,12 +304,14 @@ pub fn execute_suggestion(
 // ── Popup window management ─────────────────────────────────────
 
 fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse, state: &SuggestionState) -> Result<(), String> {
-    // Store data for popup to fetch on mount (avoids race condition with event)
+    eprintln!("[pointer] suggestion: show_popup at ({:.0},{:.0})", response.popup_x, response.popup_y);
     state.set(response.clone());
 
     let window = if let Some(w) = app_handle.get_webview_window(SUGGESTION_POPUP_LABEL) {
+        eprintln!("[pointer] suggestion: show_popup -> reusing existing window");
         w
     } else {
+        eprintln!("[pointer] suggestion: show_popup -> creating new window");
         let w = tauri::WebviewWindowBuilder::new(
             app_handle,
             SUGGESTION_POPUP_LABEL,
@@ -320,7 +335,6 @@ fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse,
     let _ = window.show();
     let _ = window.set_focus();
 
-    // Send suggestion data + selected text to the popup via event
     let _ = app_handle.emit(
         "pointer://suggestion-show",
         &serde_json::json!({
@@ -328,6 +342,7 @@ fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse,
             "selectedText": response.selected_text,
         }),
     );
+    eprintln!("[pointer] suggestion: show_popup -> shown and event emitted");
 
     Ok(())
 }
@@ -335,6 +350,7 @@ fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse,
 fn hide_suggestion_window(app_handle: &AppHandle) -> Result<(), String> {
     if let Some(window) = app_handle.get_webview_window(SUGGESTION_POPUP_LABEL) {
         let _ = window.hide();
+        eprintln!("[pointer] suggestion: hide_popup");
     }
     Ok(())
 }
@@ -346,9 +362,11 @@ const TOAST_W: f64 = 200.0;
 const TOAST_H: f64 = 36.0;
 
 fn show_toast_window(app_handle: &AppHandle, message: &str) -> Result<(), String> {
+    eprintln!("[pointer] toast: show -> {}", message);
     let window = if let Some(w) = app_handle.get_webview_window(TOAST_LABEL) {
         w
     } else {
+        eprintln!("[pointer] toast: creating new window");
         let w = tauri::WebviewWindowBuilder::new(
             app_handle,
             TOAST_LABEL,

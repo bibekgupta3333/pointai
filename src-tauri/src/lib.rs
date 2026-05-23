@@ -40,6 +40,7 @@ pub fn run() {
     use tauri::Manager;
     use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
     let launch_options = LaunchOptions::from_env_args();
+    eprintln!("[pointer] app: launch_options=({}, {})", launch_options.x, launch_options.y);
 
     tauri::Builder::default()
         .plugin(
@@ -47,47 +48,62 @@ pub fn run() {
                 .with_handler(move |app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         eprintln!("[pointer] hotkey: Option+Space pressed");
-                        // Set cooldown to prevent polling from firing duplicate events
                         let state: tauri::State<accessibility::commands::AccessibilityState> = app.state();
                         state.provider.set_hotkey_cooldown();
-                        // Emit only to the main window to avoid duplicate invocation
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.emit("pointer://hotkey-triggered", ());
+                            eprintln!("[pointer] hotkey: emitted to main window");
+                        } else {
+                            eprintln!("[pointer] hotkey: main window not found");
                         }
                     }
                 })
                 .build(),
         )
         .setup(move |app| {
+            eprintln!("[pointer] setup: starting");
             let storage = storage::StorageLayout::new();
-            let _ = storage.ensure_dirs();
+            match storage.ensure_dirs() {
+                Ok(_) => eprintln!("[pointer] setup: storage dirs ready at {:?}", storage.root()),
+                Err(e) => eprintln!("[pointer] setup: storage dirs create failed: {}", e),
+            }
             app.manage(provider::ProviderState::new());
             app.manage(accessibility::commands::AccessibilityState::new());
             app.manage(SuggestionState::new());
-            create_main_window(app, launch_options)?;
-            if let Err(e) = create_bot_window(app) {
-                eprintln!("[pointer] BOT create failed: {}", e);
+            eprintln!("[pointer] setup: managed state created");
+
+            match create_main_window(app, launch_options) {
+                Ok(_) => eprintln!("[pointer] setup: main window created"),
+                Err(e) => eprintln!("[pointer] setup: main window create failed: {}", e),
+            }
+            match create_bot_window(app) {
+                Ok(_) => eprintln!("[pointer] setup: bot window created"),
+                Err(e) => eprintln!("[pointer] setup: BOT create failed: {}", e),
             }
 
-            // Register Option+Space global hotkey
             let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
             match app.global_shortcut().register(shortcut) {
-                Ok(_) => eprintln!("[pointer] hotkey Option+Space registered"),
-                Err(e) => eprintln!("[pointer] hotkey registration failed: {}", e),
+                Ok(_) => eprintln!("[pointer] setup: hotkey Option+Space registered"),
+                Err(e) => eprintln!("[pointer] setup: hotkey registration failed: {}", e),
             }
 
-            // Start accessibility monitoring for suggestion popup (always — handles permissions gracefully)
             let trusted = accessibility::macos::trusted_impl();
-            eprintln!("[pointer] accessibility trusted: {}", trusted);
+            eprintln!("[pointer] setup: accessibility trusted={}", trusted);
             let handle = app.handle().clone();
             let state: tauri::State<'_, accessibility::commands::AccessibilityState> =
                 app.state();
-            let _ = accessibility::commands::start_accessibility_monitoring(handle, state);
-
-            // Show setup wizard if accessibility not trusted
-            if !trusted {
-                let _ = create_setup_window(app);
+            match accessibility::commands::start_accessibility_monitoring(handle, state) {
+                Ok(_) => eprintln!("[pointer] setup: monitoring started"),
+                Err(e) => eprintln!("[pointer] setup: monitoring start failed: {}", e),
             }
+
+            if !trusted {
+                match create_setup_window(app) {
+                    Ok(_) => eprintln!("[pointer] setup: setup wizard window created"),
+                    Err(e) => eprintln!("[pointer] setup: setup wizard create failed: {}", e),
+                }
+            }
+            eprintln!("[pointer] setup: complete");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
