@@ -1,4 +1,5 @@
 mod accessibility;
+mod agent;
 mod commands;
 mod context;
 mod error;

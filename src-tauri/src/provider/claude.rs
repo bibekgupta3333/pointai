@@ -21,6 +21,7 @@ impl Provider for ClaudeProvider {
     fn available_models(&self) -> &[ModelInfo] { &MODELS }
     fn supports_images(&self) -> bool { true }
     fn supports_session(&self) -> bool { true }
+    fn supports_agent_mode(&self) -> bool { true }
 
     fn build_chat_request(&self, prompt: &str, model: &str, api_key: &str) -> ProviderHttpRequest {
         ProviderHttpRequest {

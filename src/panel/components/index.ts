@@ -9,3 +9,7 @@ export { SuggestedActions } from "./SuggestedActions";
 export { Footer } from "./Footer";
 export { Composer } from "./Composer";
 export { SuggestionPopup } from "./SuggestionPopup";
+export { ProviderSelector } from "./ProviderSelector";
+export { ModelPicker } from "./ModelPicker";
+export { ApiKeyInput } from "./ApiKeyInput";
+export { AgentTurnCard } from "./AgentTurnCard";

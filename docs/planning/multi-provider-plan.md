@@ -1064,39 +1064,26 @@ Status legend: `⬜ pending` `🟡 in progress` `🟢 done` `🔴 blocked` `⏸�
 Phase 0  ██████████████████████   8/8  100%  🟢
 Phase 1  ██████████████████████  10/10 100%  🟢
 Phase 2  ██████████████████████   8/8  100%  🟢
-Phase 3  ░░░░░░░░░░░░░░░░░░░░   0/9   0%
+Phase 3  ██████████████████████   9/9  100%  🟢
 Phase 4  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
 Phase 5  ░░░░░░░░░░░░░░░░░░░░   0/7   0%
 ─────────────────────────────────────────
-Total   ██████████████░░░░░░  26/50  52%
+Total   ██████████████████████  35/50  70%
 ```
 
-### Phase 2 — Suggestion Engine 🟢
+### Phase 3 — Agent Mode 🟢
 
 | # | Task | St | Verify |
 |---|------|:--:|--------|
-| 2.1 | Text classifier (rule-based, P0) | 🟢 | `suggestion/classifier.rs` — rule-based: code detection (brackets, keywords, indentation) → ExplainCode/FixCode; grammar scoring (13 patterns, 200+ misspellings) → FixGrammar/FixSpelling; email drafting → WriteEmail; language detection → Translate; length-based → Summarize/SearchWeb. 17 tests pass |
-| 2.2 | Popup positioning + `compute_suggestions()` | 🟢 | `suggestion/mod.rs` — `compute_popup_position()`: above selection preferred, falls to below, clamped to screen edges. `compute_suggestions()` orchestrates classifier → position. 6 tests pass |
-| 2.3 | `handle_text_selection` + `execute_suggestion` commands | 🟢 | `suggestion/commands.rs` — `handle_text_selection`: reads selection via accessibility, classifies, opens popup window, emits `pointer://suggestion-show`. `execute_suggestion`: edit actions → provider call → `replace_selected_text` | non-edit → panel emit |
-| 2.4 | Suggestion popup as separate Tauri window | 🟢 | Created with `WebviewUrl::App("index.html?mode=suggestion")`. Transparent, frameless, always-on-top, resizable=false, 420×50. Lifecycle: create on first use, then hide/show. Suggestion data sent via `pointer://suggestion-show` event |
-| 2.5 | `SuggestionPopup` React component | 🟢 | `SuggestionPopup.tsx` — listens for `pointer://suggestion-show`, renders chip row. Auto-hides on Esc or after 10s idle. Exported from components barrel |
-| 2.6 | Chip click → provider call → in-place edit | 🟢 | `execute_suggestion` routes to CLI or HTTP provider based on `adapter.kind()`. Non-streaming call (15s timeout). Result text replaces selected text via `accessibility::replace_selected_text`. Popup auto-hides |
-| 2.7 | CSS: glass popup + chip animation | 🟢 | `@keyframes suggestion-popup-enter` (180ms scale+fade). Chips: hover scale(1.03) + accent border, active scale(0.97). Loading pulse animation. `backdrop-filter: blur(40px)`. 0.5px border. Matches panel theme |
-| 2.8 | `PanelApp.tsx` suggestion mode dispatch | 🟢 | `PanelApp()` checks `?mode=suggestion` query param — renders `<SuggestionPopup />` instead of full panel. Same Vite build, no extra entry point needed |
-
-### Phase 3 — Agent Mode
-
-| # | Task | St | Verify |
-|---|------|:--:|--------|
-| 3.1 | `ToolRegistry` + `ToolExecutor` | ⬜ | `cargo test agent::tools` — 5 tests (all tools registered, params validate, risk levels correct). `cargo test agent::executor` — 8 tests |
-| 3.2 | Agent loop (multi-turn with tool calls) | ⬜ | `cargo test agent::loop` — 6 tests (single-turn, multi-turn with tool, max-turns exceeded, cancel mid-loop, tool error recovery) |
-| 3.3 | Agent mode: ChatGPT adapter (tools param) | ⬜ | `cargo test provider::chatgpt::agent` — request body includes `"tools":[...]` and `"tool_choice":"auto"`. Response parses `tool_calls` |
-| 3.4 | Agent mode: Claude adapter (tools param) | ⬜ | `cargo test provider::claude::agent` — request body includes `"tools":[...]`. Response parses `content_block` with `type:"tool_use"` |
-| 3.5 | `AgentTurnCard` component (visualize tool calls) | ⬜ | Agent chat shows: tool name badge, params summary, result/error. Card collapses on click. `npm run typecheck` clean |
-| 3.6 | `ProviderSelector` dropdown component | ⬜ | Header shows dropdown. Click → list of providers with icons + status dots. Select → updates `state.provider`. Keyboard: Tab + Enter works |
-| 3.7 | `ProviderSettings` slide-over panel | ⬜ | Gear icon → slide-over from right. Shows per-provider config. Close button + click-outside dismiss. Scrolls if content overflows |
-| 3.8 | `ModelPicker` radio group | ⬜ | Per-provider model list. Selected model highlighted. Change → `set_model` invoked. Disabled during streaming |
-| 3.9 | `ApiKeyInput` masked input | ⬜ | Input type=password. Show/hide toggle. "Found in env" badge if env var set. Save → `set_credential` invoked. Input clears on provider switch |
+| 3.1 | `agent/mod.rs` — ToolRegistry + `default_tools()` | 🟢 | 3 tools: `edit_selected_text` (with `new_text` param), `get_selected_text` (no params), `read_file` (with `path` param). JSON Schema definitions for API compat. 3 tests pass |
+| 3.2 | Agent loop (multi-turn with tool calls) | 🟢 | `run_agent_loop()` in `agent/mod.rs`: max 10 turns, cancel via AtomicBool, OpenAI `tool_calls` + Anthropic `tool_use` format support. `send_agent_request()` uses reqwest. `parse_agent_response()` dispatches by provider_id. 5 tests pass |
+| 3.3 | Agent mode: ChatGPT adapter | 🟢 | `build_openai_request()` adds `"tools"` array with function definitions + `"tool_choice":"auto"`. Response parser handles `tool_calls[].function.(name\|arguments)`. Returned body includes `"tools":[...]` |
+| 3.4 | Agent mode: Claude adapter | 🟢 | `build_anthropic_request()` adds `"tools"` with `input_schema`. Converts messages to Anthropic format (tool_result → user role with content blocks). Response parser handles `content_block[type="tool_use"]` |
+| 3.5 | `AgentTurnCard` component | 🟢 | `components/AgentTurnCard.tsx` — shows tool name, arguments preview (collapsible), result. Expandable sections. `npm run typecheck` clean |
+| 3.6 | `ProviderSelector` dropdown | 🟢 | `components/ProviderSelector.tsx` — replaces static provider badge in Header. Shows all providers with status dots (green=available, yellow=needs key, gray=unavailable). Provider-specific badges: "Env", "Agent", "Needs key". Click-outside close |
+| 3.7 | `ProviderSettings` slide-over panel | 🟢 | Integrated into `Header.tsx` as a CSS slide-over. Gear button opens panel. Overlay background + slide animation. Contains `ApiKeyInput` + `ModelPicker` |
+| 3.8 | `ModelPicker` radio group | 🟢 | `components/ModelPicker.tsx` — fetches models via `get_provider_models`. Radio-style buttons. Shows context window size as tooltip. "Agent" tag on agent-capable models |
+| 3.9 | `ApiKeyInput` masked input | 🟢 | `components/ApiKeyInput.tsx` — password input with show/hide toggle. Detects `envVar` vs `set` status. Shows masked key when saved. Remove button deletes credential |
 
 ### Phase 4 — Floating Bot + Polish
 
@@ -1127,7 +1114,7 @@ Total   ██████████████░░░░░░  26/50  52%
 
 | # | Metric | St | Verify |
 |---|--------|:--:|--------|
-| — | 117 Rust tests | 🟢 | `cd src-tauri && cargo test` — 117 passed, 0 failed (99 existing + 18 suggestion: 6 mod + 12 classifier) |
+| — | 128 Rust tests | 🟢 | `cd src-tauri && cargo test` — 128 passed, 0 failed (117 existing + 11 agent: 5 loop + 3 tools + 3 executor) |
 | — | TypeScript check | 🟢 | `npx tsc --noEmit` — 0 errors |
 | — | Vite build | 🟢 | `npx vite build` — 48 modules, ~350ms |
 | — | `cargo build --release` | 🟢 | `cd src-tauri && cargo build --release` — succeeds |

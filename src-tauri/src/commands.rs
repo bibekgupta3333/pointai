@@ -302,10 +302,34 @@ pub async fn send_message(
                     ])
                     .recoverable(true)
             })?;
-            let request = adapter.build_chat_request(&prompt, &model, &api_key);
-            provider::run_api_provider_with_events(
-                request, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
-            )
+
+            if adapter.supports_agent_mode() {
+                // Agent mode: use the agent loop with tools
+                let executor = crate::agent::executor::MiniExecutor;
+                crate::agent::run_agent_loop(
+                    &provider_id,
+                    &api_key,
+                    &model,
+                    &prompt,
+                    cancel_flag,
+                    &executor,
+                    &mut |chunk| {
+                        let _ = app_handle.emit(
+                            crate::events::EVENT_PROVIDER_CHUNK,
+                            &provider::ChunkPayload {
+                                session_id: session_id.clone(),
+                                chunk: chunk.to_string(),
+                            },
+                        );
+                    },
+                )
+            } else {
+                // Simple chat mode (no tools)
+                let request = adapter.build_chat_request(&prompt, &model, &api_key);
+                provider::run_api_provider_with_events(
+                    request, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
+                )
+            }
         }
     };
 

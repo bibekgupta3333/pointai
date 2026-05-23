@@ -128,6 +128,7 @@ pub trait Provider: Send + Sync {
 
     fn supports_images(&self) -> bool;
     fn supports_session(&self) -> bool;
+    fn supports_agent_mode(&self) -> bool { false }
 
     /// CLI providers implement this.
     fn build_command(&self, prompt: &str) -> Command {
