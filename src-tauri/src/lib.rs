@@ -1,3 +1,4 @@
+mod accessibility;
 mod commands;
 mod context;
 mod error;
@@ -17,6 +18,13 @@ use commands::{
     list_sessions, read_file, redact_text, replay_last_session, send_message, set_provider,
     start_session,
 };
+
+use accessibility::commands::{
+    check_accessibility_trusted, get_frontmost_pid, get_selected_text_cmd,
+    get_selection_bounds_cmd, replace_selected_text_cmd, start_accessibility_monitoring,
+    stop_accessibility_monitoring,
+};
+
 use window::{
     create_main_window, get_screen_size_cmd, get_window_position, set_window_position, toggle_mini,
     LaunchOptions,
@@ -31,31 +39,47 @@ pub fn run() {
             let storage = storage::StorageLayout::new();
             let _ = storage.ensure_dirs();
             app.manage(provider::ProviderState::new());
+            app.manage(accessibility::commands::AccessibilityState::new());
             create_main_window(app, launch_options)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            // Legacy
             check_mtime,
             read_file,
             get_home_dir,
+            // App init
             initialize_app,
             redact_text,
+            // Session
             start_session,
             replay_last_session,
             list_sessions,
             clear_history,
+            // Context
             capture_context,
             capture_region,
             get_cursor_position_cmd,
+            // Diagnostics
             get_diagnostics,
+            // Provider
             get_provider_status,
             set_provider,
             send_message,
             cancel_provider,
+            // Window
             set_window_position,
             toggle_mini,
             get_screen_size_cmd,
             get_window_position,
+            // Accessibility
+            get_frontmost_pid,
+            get_selected_text_cmd,
+            get_selection_bounds_cmd,
+            replace_selected_text_cmd,
+            check_accessibility_trusted,
+            start_accessibility_monitoring,
+            stop_accessibility_monitoring,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");
