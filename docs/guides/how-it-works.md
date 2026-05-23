@@ -147,9 +147,9 @@ The buffer is a flat directory with a JSON index. No database, no daemon. Check 
 
 ## Protocol
 
-Desktop Service speaks MCP (JSON-RPC 2.0 over stdin/stdout). The panel sends context to the provider however the provider expects it (stdin, arg, MCP, or file — see [`provider-scaffold.md`](provider-scaffold.md)).
+Desktop Service speaks MCP (JSON-RPC 2.0 over stdin/stdout). The panel sends context to the provider however the provider expects it (stdin, arg, MCP, or file).
 
-The panel can operate in different modes (drawer, region, replay, follow-up, and future quick/clipboard/inline modes) depending on how you invoke it (see [`design/ui/04-interaction-flows.md`](../design/ui/04-interaction-flows.md)). Backend lifecycle and Tauri migration details are documented in [`architecture/backend-tauri/README.md`](../architecture/backend-tauri/README.md). Privacy architecture and the AI pointing-back feature are detailed in [`decisions/three-blind-spots.md`](../decisions/three-blind-spots.md).
+The panel can operate in different modes (drawer, region, replay, follow-up, and future quick/clipboard/inline modes) depending on how you invoke it.
 
 ## Project Structure
 

@@ -102,5 +102,3 @@ docs/                           — Design docs, user guides, planning
 - `src-tauri/tauri.conf.json` — Tauri config
 - `src-tauri/capabilities/default.json` — permissions
 - `panel/pointer-panel.app` — built Tauri binary
-- `docs/design/system-design-wbs.md` — system architecture
-- `docs/planning/multi-agent-workflow.md` — team roles, protocols
