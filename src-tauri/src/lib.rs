@@ -10,6 +10,7 @@ mod security;
 mod session;
 mod settings;
 mod storage;
+mod suggestion;
 mod window;
 
 use accessibility::commands::{
@@ -25,6 +26,8 @@ use commands::{
     initialize_app, list_sessions, ping_provider, read_file, redact_text, replay_last_session,
     send_message, set_credential, set_model, set_provider, start_session,
 };
+
+use suggestion::commands::{execute_suggestion, handle_text_selection};
 
 use window::{
     create_main_window, get_screen_size_cmd, get_window_position, set_window_position, toggle_mini,
@@ -67,6 +70,8 @@ pub fn run() {
             get_frontmost_pid, get_selected_text_cmd, get_selection_bounds_cmd,
             replace_selected_text_cmd, check_accessibility_trusted,
             start_accessibility_monitoring, stop_accessibility_monitoring,
+            // Suggestion
+            handle_text_selection, execute_suggestion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");

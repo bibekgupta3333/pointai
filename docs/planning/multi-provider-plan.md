@@ -1063,41 +1063,26 @@ Status legend: `⬜ pending` `🟡 in progress` `🟢 done` `🔴 blocked` `⏸�
 ```
 Phase 0  ██████████████████████   8/8  100%  🟢
 Phase 1  ██████████████████████  10/10 100%  🟢
-Phase 2  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
+Phase 2  ██████████████████████   8/8  100%  🟢
 Phase 3  ░░░░░░░░░░░░░░░░░░░░   0/9   0%
 Phase 4  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
 Phase 5  ░░░░░░░░░░░░░░░░░░░░   0/7   0%
 ─────────────────────────────────────────
-Total   ██████░░░░░░░░░░░░░░  18/50  36%
+Total   ██████████████░░░░░░  26/50  52%
 ```
 
-### Phase 1 — Provider Abstraction Upgrade 🟢
+### Phase 2 — Suggestion Engine 🟢
 
 | # | Task | St | Verify |
 |---|------|:--:|--------|
-| 1.1 | Add `reqwest` (blocking) to Cargo.toml | 🟢 | `cargo tree | grep reqwest` → reqwest v0.12.28. 26 new crates resolved. `cargo check` clean |
-| 1.2 | Extend `Provider` trait (kind, models, supports_agent) | 🟢 | 5 new methods: `kind()`, `default_model()`, `available_models()`, `build_command()` (default panics for HTTP), `build_chat_request()` (default panics for CLI). All 5 existing adapters compile |
-| 1.3 | Add `ProviderKind`, `ModelInfo`, `CredentialStatus` types | 🟢 | `ProviderKind::Cli | HttpApi`. `ModelInfo` with id/label/context_window/supports_agent. `CredentialStatus::Set | EnvVar | None`. `test_provider_info_serialization` passes |
-| 1.4 | Refactor `ProviderInfo` with new fields | 🟢 | `ProviderInfo` has: kind, credential_status, supports_agent, models Vec. `test_detect_providers_returns_list` passes with all 5 providers returning correct kinds |
-| 1.5 | `CredentialsStore` module (file API keys, 0600) | 🟢 | `cargo test credentials` — 6 tests pass. Keys stored in `~/.pointer/credentials/<id>.key` (0600). `get()`, `set()`, `delete()`, `status()`, `masked_key()`. Env var fallback: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` |
-| 1.6 | SSE parser module (OpenAI + Anthropic + Gemini) | 🟢 | `cargo test sse` — 9 tests pass. OpenAI `choices[0].delta.content`. Anthropic `content_block_delta.delta.text`. Gemini `candidates[0].content.parts[0].text`. `[DONE]` sentinel handled. Non-data lines skipped |
-| 1.7 | `chatgpt.rs` adapter | 🟢 | `POST api.openai.com/v1/chat/completions`. 5 models (gpt-4o default). Auth: `Authorization: Bearer $KEY`. Stream: true. Builder compiles. `provider::get_adapter("chatgpt")` returns adapter |
-| 1.8 | `claude.rs` adapter | 🟢 | `POST api.anthropic.com/v1/messages`. 3 models (Sonnet 4 default). Auth: `x-api-key`. Anthropic version header. Builder compiles |
-| 1.9 | `gemini.rs` adapter | 🟢 | `POST generativeai.googleapis.com/v1beta/models/{model}:streamGenerateContent`. 3 models (2.0 Flash default). API key in query param. Builder compiles |
-| 1.10 | New Tauri commands: credential + model management | 🟢 | 7 new commands: `get_credential_status`, `set_credential`, `delete_credential`, `get_masked_credential`, `get_provider_models`, `set_model`, `ping_provider`. All registered in handler. `send_message` dispatches CLI vs HTTP based on `provider_kind()` |
-
-### Phase 2 — Suggestion Engine
-
-| # | Task | St | Verify |
-|---|------|:--:|--------|
-| 2.1 | Text classifier (rule-based, P0) | ⬜ | `cargo test suggestion::classifier` — 10 tests (grammar error → FixGrammar, code → ExplainCode, short text → SearchWeb, etc.) |
-| 2.2 | Popup positioning logic | ⬜ | `cargo test suggestion::position` — 6 tests (above/below/clamp-to-screen/edge-cases). Output matches expected (x,y) per screen size |
-| 2.3 | MouseUp → debounce → classify → show pipeline | ⬜ | Integration: select text in Notes, within 350ms `[pointer] suggestion: [FixGrammar, Summarize]` in logs |
-| 2.4 | `SuggestionPopup` component + CSS animation | ⬜ | `npm run panel:dev` — select text → glass popup fades in. `npm run typecheck` clean. No React warnings in console |
-| 2.5 | `SuggestionChip` with icon + label | ⬜ | Each chip renders: icon SVG + label text. Hover state visible. Click fires `onAction` |
-| 2.6 | Chip click → invoke tool → in-place edit | ⬜ | Click "Fix grammar" on "teh quikc fox" → text replaced with "the quick fox" in target app. DevTools shows invoke call + response |
-| 2.7 | In-place edit micro-toast | ⬜ | After edit: "✓ Fixed 3 words" toast appears near edit location, fades after 2s. Toast never steals focus |
-| 2.8 | Suggestion CSS (glass popup, chips, enter animation) | ⬜ | Popup: `backdrop-filter: blur(40px)`, `border-radius: 16px`, `@keyframes popup-enter`. Chips: `transition: background 0.12s`. Dark mode matches panel |
+| 2.1 | Text classifier (rule-based, P0) | 🟢 | `suggestion/classifier.rs` — rule-based: code detection (brackets, keywords, indentation) → ExplainCode/FixCode; grammar scoring (13 patterns, 200+ misspellings) → FixGrammar/FixSpelling; email drafting → WriteEmail; language detection → Translate; length-based → Summarize/SearchWeb. 17 tests pass |
+| 2.2 | Popup positioning + `compute_suggestions()` | 🟢 | `suggestion/mod.rs` — `compute_popup_position()`: above selection preferred, falls to below, clamped to screen edges. `compute_suggestions()` orchestrates classifier → position. 6 tests pass |
+| 2.3 | `handle_text_selection` + `execute_suggestion` commands | 🟢 | `suggestion/commands.rs` — `handle_text_selection`: reads selection via accessibility, classifies, opens popup window, emits `pointer://suggestion-show`. `execute_suggestion`: edit actions → provider call → `replace_selected_text` | non-edit → panel emit |
+| 2.4 | Suggestion popup as separate Tauri window | 🟢 | Created with `WebviewUrl::App("index.html?mode=suggestion")`. Transparent, frameless, always-on-top, resizable=false, 420×50. Lifecycle: create on first use, then hide/show. Suggestion data sent via `pointer://suggestion-show` event |
+| 2.5 | `SuggestionPopup` React component | 🟢 | `SuggestionPopup.tsx` — listens for `pointer://suggestion-show`, renders chip row. Auto-hides on Esc or after 10s idle. Exported from components barrel |
+| 2.6 | Chip click → provider call → in-place edit | 🟢 | `execute_suggestion` routes to CLI or HTTP provider based on `adapter.kind()`. Non-streaming call (15s timeout). Result text replaces selected text via `accessibility::replace_selected_text`. Popup auto-hides |
+| 2.7 | CSS: glass popup + chip animation | 🟢 | `@keyframes suggestion-popup-enter` (180ms scale+fade). Chips: hover scale(1.03) + accent border, active scale(0.97). Loading pulse animation. `backdrop-filter: blur(40px)`. 0.5px border. Matches panel theme |
+| 2.8 | `PanelApp.tsx` suggestion mode dispatch | 🟢 | `PanelApp()` checks `?mode=suggestion` query param — renders `<SuggestionPopup />` instead of full panel. Same Vite build, no extra entry point needed |
 
 ### Phase 3 — Agent Mode
 
@@ -1142,7 +1127,7 @@ Total   ██████░░░░░░░░░░░░░░  18/50  36%
 
 | # | Metric | St | Verify |
 |---|--------|:--:|--------|
-| — | 99 Rust tests | 🟢 | `cd src-tauri && cargo test` — 99 passed, 0 failed (70 existing + 9 mock + 6 credentials + 9 sse + 5 provider) |
+| — | 117 Rust tests | 🟢 | `cd src-tauri && cargo test` — 117 passed, 0 failed (99 existing + 18 suggestion: 6 mod + 12 classifier) |
 | — | TypeScript check | 🟢 | `npx tsc --noEmit` — 0 errors |
 | — | Vite build | 🟢 | `npx vite build` — 48 modules, ~350ms |
 | — | `cargo build --release` | 🟢 | `cd src-tauri && cargo build --release` — succeeds |

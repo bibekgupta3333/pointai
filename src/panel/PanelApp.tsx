@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
 import {
@@ -13,6 +14,7 @@ import {
   Footer,
   Composer,
 } from "./components";
+import { SuggestionPopup } from "./components/SuggestionPopup";
 
 function useAppState() {
   return useReducer(reducer, INITIAL_STATE);
@@ -38,7 +40,6 @@ const SUGGESTED = [
   "Summarize",
 ];
 
-// Poll last-result.json to detect when the Node agent finishes
 function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +108,13 @@ export function PanelApp() {
   const [state, dispatch] = useAppState();
   usePointerEvents(dispatch);
   useAgentResult(dispatch);
+
+  const params = new URLSearchParams(window.location.search);
+  const isSuggestionMode = params.get("mode") === "suggestion";
+
+  if (isSuggestionMode) {
+    return <SuggestionPopup />;
+  }
 
   const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";
   const mode = hasContent ? "structured" : "empty" as const;
