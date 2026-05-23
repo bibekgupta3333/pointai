@@ -157,4 +157,42 @@ mod tests {
         assert!(masked.starts_with("sk-"));
         assert!(masked.ends_with("1234"));
     }
+
+    #[test]
+    fn test_masked_short_key() {
+        let store = test_store();
+        store.set("chatgpt", "abc").unwrap();
+        let masked = store.masked_key("chatgpt").unwrap();
+        assert_eq!(masked, "***");
+    }
+
+    #[test]
+    fn test_masked_missing_key() {
+        let store = test_store();
+        assert!(store.masked_key("nonexistent").is_none());
+    }
+
+    #[test]
+    fn test_get_trims_stored_key() {
+        let store = test_store();
+        store.set("chatgpt", "  trimmed-key  ").unwrap();
+        assert_eq!(store.get("chatgpt").as_deref(), Some("trimmed-key"));
+    }
+
+    #[test]
+    fn test_delete_nonexistent() {
+        let store = test_store();
+        // Should not error
+        assert!(store.delete("nonexistent").is_ok());
+    }
+
+    #[test]
+    fn test_multiple_providers_independent() {
+        let store = test_store();
+        store.set("chatgpt", "openai-key").unwrap();
+        store.set("claude", "anthropic-key").unwrap();
+        assert_eq!(store.get("chatgpt").as_deref(), Some("openai-key"));
+        assert_eq!(store.get("claude").as_deref(), Some("anthropic-key"));
+        assert!(store.get("gemini").is_none());
+    }
 }

@@ -303,4 +303,53 @@ mod tests {
         let cats = classify("¿Qué tal? Me gusta mucho este programa.");
         assert!(cats.contains(&SuggestionCategory::Translate));
     }
+
+    #[test]
+    fn test_empty_text_returns_only_ask() {
+        let cats = classify("");
+        assert_eq!(cats, vec![SuggestionCategory::AskAbout]);
+    }
+
+    #[test]
+    fn test_whitespace_text_returns_only_ask() {
+        let cats = classify("   ");
+        assert_eq!(cats, vec![SuggestionCategory::AskAbout]);
+    }
+
+    #[test]
+    fn test_code_with_comments() {
+        let code = "// TODO: implement this\nfn calculate() -> i32 {\n    42\n}";
+        let cats = classify(code);
+        assert!(cats.contains(&SuggestionCategory::ExplainCode));
+        assert!(cats.contains(&SuggestionCategory::FixCode));
+    }
+
+    #[test]
+    fn test_javascript_code() {
+        let code = "function hello() {\n    console.log('world');\n}";
+        let cats = classify(code);
+        assert!(cats.contains(&SuggestionCategory::ExplainCode));
+    }
+
+    #[test]
+    fn test_python_code() {
+        let code = "def fibonacci(n):\n    if n <= 1:\n        return n\n    return fibonacci(n-1) + fibonacci(n-2)";
+        let cats = classify(code);
+        assert!(cats.contains(&SuggestionCategory::ExplainCode));
+    }
+
+    #[test]
+    fn test_long_email_has_write_email_suggestion() {
+        let text = "Dear Team,\n\nI am writing to follow up on our discussion about the project timeline.\n\nBest regards,\nJohn";
+        let cats = classify(text);
+        assert!(cats.contains(&SuggestionCategory::WriteEmail));
+    }
+
+    #[test]
+    fn test_repeated_code_pattern_not_overly_broad() {
+        // Plain text with -> should not trigger code detection
+        let text = "This leads to the following result -> which is important.";
+        let cats = classify(text);
+        assert!(!cats.contains(&SuggestionCategory::ExplainCode));
+    }
 }

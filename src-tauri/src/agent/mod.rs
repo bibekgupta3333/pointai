@@ -452,6 +452,44 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_openai_null_content() {
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":null}}]}"#;
+        let (text, calls) = parse_openai_response(body).unwrap();
+        assert_eq!(text, "");
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn test_parse_openai_empty_tool_calls() {
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":"no tools","tool_calls":[]}}]}"#;
+        let (text, calls) = parse_openai_response(body).unwrap();
+        assert_eq!(text, "no tools");
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn test_parse_openai_malformed_json() {
+        let result = parse_openai_response("not json");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_anthropic_empty_content() {
+        let body = r#"{"content":[],"stop_reason":"end_turn"}"#;
+        let (text, calls) = parse_anthropic_response(body).unwrap();
+        assert_eq!(text, "");
+        assert!(calls.is_empty());
+    }
+
+    #[test]
+    fn test_parse_anthropic_unknown_block_type() {
+        let body = r#"{"content":[{"type":"unknown","data":"test"}],"stop_reason":"end_turn"}"#;
+        let (text, calls) = parse_anthropic_response(body).unwrap();
+        assert_eq!(text, "");
+        assert!(calls.is_empty());
+    }
+
+    #[test]
     fn test_parse_anthropic_with_tool_use() {
         let body = r#"{"content":[{"type":"text","text":"I'll fix that."},{"type":"tool_use","id":"toolu_1","name":"edit_selected_text","input":{"new_text":"corrected"}}],"stop_reason":"tool_use"}"#;
         let (text, calls) = parse_anthropic_response(body).unwrap();

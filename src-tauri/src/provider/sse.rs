@@ -105,4 +105,65 @@ mod tests {
     fn test_malformed_json() {
         assert_eq!(extract_delta("chatgpt", "data: not json"), None);
     }
+
+    #[test]
+    fn test_openai_multiple_choices_ignores_first() {
+        let line = r#"data: {"choices":[{"delta":{"content":"Hello"},"index":0},{"delta":{"content":"World"},"index":1}]}"#;
+        // Should return first choice's delta
+        assert_eq!(extract_delta("chatgpt", line).as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn test_openai_finish_reason_only() {
+        let line = r#"data: {"choices":[{"delta":{},"finish_reason":"stop","index":0}]}"#;
+        assert_eq!(extract_delta("chatgpt", line), None);
+    }
+
+    #[test]
+    fn test_anthropic_ping_event() {
+        let line = r#"data: {"type":"ping"}"#;
+        assert_eq!(extract_delta("claude", line), None);
+    }
+
+    #[test]
+    fn test_anthropic_message_start() {
+        let line = r#"data: {"type":"message_start","message":{"id":"msg_1","content":[]}}"#;
+        assert_eq!(extract_delta("claude", line), None);
+    }
+
+    #[test]
+    fn test_unexpected_data_prefix() {
+        let line = r#"event: custom_event"#;
+        assert_eq!(extract_delta("chatgpt", line), None);
+    }
+
+    #[test]
+    fn test_gemini_no_candidates() {
+        let line = r#"data: {}"#;
+        assert_eq!(extract_delta("gemini", line), None);
+    }
+
+    #[test]
+    fn test_gemini_empty_contents() {
+        let line = r#"data: {"candidates":[{"content":{"parts":[]}}]}"#;
+        assert_eq!(extract_delta("gemini", line), None);
+    }
+
+    #[test]
+    fn test_unknown_provider_returns_none() {
+        let line = r#"data: {"text":"hello"}"#;
+        assert_eq!(extract_delta("unknown_provider", line), None);
+    }
+
+    #[test]
+    fn test_mixed_whitespace_prefix() {
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}";
+        assert_eq!(extract_delta("chatgpt", line).as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn test_done_with_trailing_whitespace() {
+        assert_eq!(extract_delta("chatgpt", "data: [DONE] "), None);
+        assert_eq!(extract_delta("chatgpt", "data:  [DONE]"), None);
+    }
 }

@@ -291,6 +291,58 @@ pub fn toggle_mini(app_handle: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_clamp_position_within_bounds() {
+        let (x, y) = clamp_position(100.0, 200.0, 400.0, 300.0, 1440.0, 900.0);
+        assert_eq!((x, y), (100.0, 200.0));
+    }
+
+    #[test]
+    fn test_clamp_position_negative() {
+        let (x, y) = clamp_position(-50.0, -100.0, 400.0, 300.0, 1440.0, 900.0);
+        assert_eq!((x, y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_clamp_position_overflow() {
+        let (x, y) = clamp_position(1500.0, 1000.0, 400.0, 300.0, 1440.0, 900.0);
+        assert_eq!((x, y), (1040.0, 600.0));
+    }
+
+    #[test]
+    fn test_clamp_window_larger_than_screen() {
+        let (x, y) = clamp_position(100.0, 200.0, 2000.0, 1000.0, 1440.0, 900.0);
+        assert_eq!((x, y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn test_compute_cursor_fits_right() {
+        let (x, y) = compute_cursor_position((200.0, 400.0), 1440.0, 900.0);
+        assert!(x > 200.0, "should be to the right of cursor");
+        assert_eq!(x, 200.0 + PANEL_GAP);
+        assert!(y >= PANEL_OFFSET);
+    }
+
+    #[test]
+    fn test_compute_cursor_fits_left() {
+        let (x, y) = compute_cursor_position((1300.0, 400.0), 1440.0, 900.0);
+        assert!(x < 1300.0, "should be to the left of cursor");
+        assert!(y >= PANEL_OFFSET);
+    }
+
+    #[test]
+    fn test_screen_size_fallback() {
+        // screen_size needs a real webview window, but the defaults should be reasonable
+        assert_eq!(PANEL_WIDTH, 440.0);
+        assert_eq!(PANEL_HEIGHT, 600.0);
+        assert_eq!(BOT_SIZE, 44.0);
+    }
+}
+
 #[tauri::command]
 pub fn get_screen_size_cmd(app_handle: AppHandle) -> (f64, f64) {
     screen_size(&app_handle)
