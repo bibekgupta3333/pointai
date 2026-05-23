@@ -15,3 +15,4 @@ export { ApiKeyInput } from "./ApiKeyInput";
 export { AgentTurnCard } from "./AgentTurnCard";
 export { FloatingBot } from "./FloatingBot";
 export { SetupWizard } from "./SetupWizard";
+export { EditToast } from "./EditToast";

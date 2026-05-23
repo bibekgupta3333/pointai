@@ -1,4 +1,4 @@
-#![allow(dead_code)]  // variants used by Phase 2 suggestion engine
+#![allow(dead_code)]
 
 pub mod commands;
 pub mod macos;
@@ -30,6 +30,7 @@ pub trait AccessibilityProvider: Send + Sync {
     fn is_trusted(&self) -> bool;
     fn start_monitoring(&self, tx: mpsc::Sender<AccessibilityEvent>) -> Result<(), String>;
     fn stop_monitoring(&self);
+    fn is_secure_field(&self, pid: i32) -> Result<bool, String>;
 }
 
 pub fn create_provider() -> Box<dyn AccessibilityProvider> {

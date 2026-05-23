@@ -31,8 +31,8 @@ use commands::{
 use suggestion::commands::{execute_suggestion, handle_text_selection};
 
 use window::{
-    create_bot_window, create_main_window, focus_main_panel, get_screen_size_cmd, get_window_position,
-    set_window_position, toggle_bot, toggle_mini, LaunchOptions,
+    create_bot_window, create_main_window, create_setup_window, focus_main_panel, get_screen_size_cmd,
+    get_window_position, set_window_position, toggle_bot, toggle_mini, LaunchOptions,
 };
 
 pub fn run() {
@@ -47,6 +47,10 @@ pub fn run() {
             app.manage(accessibility::commands::AccessibilityState::new());
             create_main_window(app, launch_options)?;
             let _ = create_bot_window(app);
+            // Show setup wizard on first launch if accessibility not trusted
+            if !accessibility::macos::trusted_impl() {
+                let _ = create_setup_window(app);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

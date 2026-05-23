@@ -13,6 +13,7 @@ pub struct MockAccessibilityProvider {
     pub bounds: Option<SelectionBounds>,
     pub replace_ok: bool,
     pub trusted: bool,
+    pub is_secure: bool,
     pub emitted_events: Vec<AccessibilityEvent>,
 }
 
@@ -31,6 +32,7 @@ impl MockAccessibilityProvider {
             }),
             replace_ok: true,
             trusted: true,
+            is_secure: false,
             emitted_events: Vec::new(),
         }
     }
@@ -72,6 +74,10 @@ impl AccessibilityProvider for MockAccessibilityProvider {
 
     fn stop_monitoring(&self) {
         self.running.store(false, Ordering::SeqCst);
+    }
+
+    fn is_secure_field(&self, _pid: i32) -> Result<bool, String> {
+        Ok(self.is_secure)
     }
 }
 

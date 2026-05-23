@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::accessibility;
 use crate::error::{AppError, codes};
@@ -23,6 +23,13 @@ pub fn handle_text_selection(
                 .message("Could not determine frontmost app")
                 .recoverable(true)
         })?;
+
+    // Suppress in password fields
+    if state.provider.is_secure_field(pid).unwrap_or(false) {
+        return Err(AppError::new("SECURE_FIELD")
+            .message("Selection is in a password field — suggestion suppressed")
+            .recoverable(true));
+    }
 
     let text = state.provider.selected_text(pid).map_err(|e| {
         AppError::new(codes::CONTEXT_CAPTURE_FAILED)
@@ -105,7 +112,7 @@ pub fn execute_suggestion(
                         .recoverable(true)
                 })?;
                 let request = adapter.build_chat_request(&prompt, &model, &api_key);
-                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let _cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let (_tx, _rx) = std::sync::mpsc::channel::<String>();
                 // Non-streaming call for quick edit — just get the full response
                 let client = reqwest::blocking::Client::builder()
@@ -140,8 +147,9 @@ pub fn execute_suggestion(
             })?;
         }
 
-        // Hide the suggestion popup
-        let _ = hide_suggestion_window(&app_handle);
+        // Show success toast
+        let toast_msg = format!("Fixed {} words", new_text.split_whitespace().count());
+        let _ = show_toast_window(&app_handle, &toast_msg);
 
         Ok(())
     } else {
@@ -207,5 +215,48 @@ fn hide_suggestion_window(app_handle: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// ── Toast window (Item 1: EditToast) ────────────────────────────
+
+const TOAST_LABEL: &str = "edit-toast";
+const TOAST_W: f64 = 200.0;
+const TOAST_H: f64 = 36.0;
+
+fn show_toast_window(app_handle: &AppHandle, message: &str) -> Result<(), String> {
+    let window = if let Some(w) = app_handle.get_webview_window(TOAST_LABEL) {
+        w
+    } else {
+        let w = tauri::WebviewWindowBuilder::new(
+            app_handle,
+            TOAST_LABEL,
+            tauri::WebviewUrl::App("index.html?mode=toast".into()),
+        )
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(false)
+        .inner_size(TOAST_W, TOAST_H)
+        .build()
+        .map_err(|e| e.to_string())?;
+        w
+    };
+
+    window.set_position(PhysicalPosition::new(TOAST_X, TOAST_Y)).ok();
+    window.set_size(PhysicalSize::new(TOAST_W as u32, TOAST_H as u32)).ok();
+    let _ = window.show();
+    let _ = window.set_focus();
+
+    let _ = app_handle.emit("pointer://edit-toast", &serde_json::json!({ "message": message }));
+    Ok(())
+}
+
+#[allow(dead_code)]
+fn hide_toast_window(app_handle: &AppHandle) {
+    if let Some(w) = app_handle.get_webview_window(TOAST_LABEL) {
+        let _ = w.hide();
+    }
+}
+
 const POPUP_W: f64 = 420.0;
-const POPUP_H_INIT: f64 = 50.0; // auto-sized by frontend
+const POPUP_H_INIT: f64 = 50.0;
+const TOAST_X: f64 = 24.0;
+const TOAST_Y: f64 = 24.0;

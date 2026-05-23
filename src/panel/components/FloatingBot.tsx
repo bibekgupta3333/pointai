@@ -23,8 +23,8 @@ export function FloatingBot() {
 
   const handleClick = useCallback(() => {
     const now = Date.now();
-    if (now - lastClick.current < 400) {
-      // Double-click: focus panel + composer
+    if (now - lastClick.current > 0 && now - lastClick.current < 400) {
+      // Double-click: focus panel (future: open quick chat)
       invoke("focus_main_panel").catch(() => {});
     } else {
       // Single-click: focus panel

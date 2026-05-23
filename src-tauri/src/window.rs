@@ -196,7 +196,7 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
         .position(bx, by)
         .build()?;
 
-    let label = BOT_LABEL.to_string();
+    let _label = BOT_LABEL.to_string();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Moved(pos) = event {
             let storage = crate::storage::StorageLayout::new();
@@ -207,6 +207,25 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
             }
         }
     });
+
+    Ok(())
+}
+
+/// ── Setup wizard window ────────────────────────────────────────────
+
+pub fn create_setup_window(app: &App) -> tauri::Result<()> {
+    // Prevent duplicate windows
+    if let Some(window) = app.get_webview_window("setup") {
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html?mode=setup".into()))
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .inner_size(360.0, 420.0)
+        .build()?;
 
     Ok(())
 }

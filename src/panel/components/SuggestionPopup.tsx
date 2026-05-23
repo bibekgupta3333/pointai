@@ -11,9 +11,12 @@ interface SuggestionData {
   isEditAction: boolean;
 }
 
-function Chip({ chip, onAction }: { chip: SuggestionData; onAction: (c: SuggestionData) => void }) {
+function Chip({ chip, onAction, isActive, isDone }: { chip: SuggestionData; onAction: (c: SuggestionData) => void; isActive: boolean; isDone: boolean }) {
+  let cls = "suggestion-chip";
+  if (isActive) cls += " suggestion-chip--shimmer";
+  else if (isDone) cls += " suggestion-chip--done";
   return (
-    <button className="suggestion-chip" onClick={() => onAction(chip)} type="button">
+    <button className={cls} onClick={() => onAction(chip)} disabled={isActive || isDone} type="button">
       <span className="suggestion-chip__label">{chip.label}</span>
     </button>
   );
@@ -23,19 +26,29 @@ export function SuggestionPopup() {
   const [suggestions, setSuggestions] = useState<SuggestionData[]>([]);
   const [pid, setPid] = useState(0);
   const [selectedText, setSelectedText] = useState("");
+  const [activeChip, setActiveChip] = useState<string | null>(null);
+  const [doneChip, setDoneChip] = useState<string | null>(null);
   const hideTimer = useRef<number | null>(null);
+  const debounceTimer = useRef<number | null>(null);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
 
     (async () => {
-      // Listen for suggestion data from Rust
+      // Listen for suggestion data from Rust with debounce
       cleanup = await listen<{ suggestions: SuggestionData[] }>("pointer://suggestion-show", (event) => {
-        setSuggestions(event.payload.suggestions);
-        if (hideTimer.current !== null) {
-          clearTimeout(hideTimer.current);
-          hideTimer.current = null;
+        if (debounceTimer.current !== null) {
+          clearTimeout(debounceTimer.current);
         }
+        debounceTimer.current = window.setTimeout(() => {
+          setSuggestions(event.payload.suggestions);
+          setActiveChip(null);
+          setDoneChip(null);
+          if (hideTimer.current !== null) {
+            clearTimeout(hideTimer.current);
+            hideTimer.current = null;
+          }
+        }, 200);
       });
 
       // Fetch initial data
@@ -56,6 +69,7 @@ export function SuggestionPopup() {
   }, []);
 
   const handleAction = useCallback(async (chip: SuggestionData) => {
+    setActiveChip(chip.category);
     try {
       await invoke("execute_suggestion", {
         pid,
@@ -63,11 +77,16 @@ export function SuggestionPopup() {
         selectedText,
         isEditAction: chip.isEditAction ?? false,
       });
+      setDoneChip(chip.category);
+      setTimeout(() => {
+        const win = getCurrentWindow();
+        win.hide().catch(() => {});
+      }, 400);
     } catch (e) {
       console.error("[pointer] suggestion failed", e);
+      const win = getCurrentWindow();
+      win.hide().catch(() => {});
     }
-    const win = getCurrentWindow();
-    win.hide().catch(() => {});
   }, [pid, selectedText]);
 
   // Auto-hide after 10s if no interaction
@@ -101,7 +120,7 @@ export function SuggestionPopup() {
         <div className="suggestion-chip suggestion-chip--loading">Loading...</div>
       ) : (
         suggestions.map((chip) => (
-          <Chip key={chip.category} chip={chip} onAction={handleAction} />
+          <Chip key={chip.category} chip={chip} onAction={handleAction} isActive={activeChip === chip.category} isDone={doneChip === chip.category} />
         ))
       )}
     </div>

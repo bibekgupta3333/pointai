@@ -17,6 +17,7 @@ import {
 import { FloatingBot } from "./components/FloatingBot";
 import { SetupWizard } from "./components/SetupWizard";
 import { SuggestionPopup } from "./components/SuggestionPopup";
+import { EditToast } from "./components/EditToast";
 
 function useAppState() {
   return useReducer(reducer, INITIAL_STATE);
@@ -124,6 +125,10 @@ export function PanelApp() {
 
   if (windowMode === "setup") {
     return <SetupWizard />;
+  }
+
+  if (windowMode === "toast") {
+    return <EditToast />;
   }
 
   const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";

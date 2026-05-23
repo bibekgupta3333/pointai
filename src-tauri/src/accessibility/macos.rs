@@ -61,6 +61,10 @@ impl AccessibilityProvider for MacAccessibilityProvider {
     fn stop_monitoring(&self) {
         self.running.store(false, Ordering::SeqCst);
     }
+
+    fn is_secure_field(&self, pid: i32) -> Result<bool, String> {
+        is_secure_text_field(pid)
+    }
 }
 
 // ── FFI declarations ─────────────────────────────────────────────────
@@ -93,6 +97,29 @@ extern "C" {
         result: *mut CFTypeRef,
     ) -> AXError;
     fn AXIsProcessTrusted() -> bool;
+
+    // AXObserver (use opaque pointer — no extern types in stable Rust)
+    fn AXObserverCreate(
+        application: i32,
+        callback: Option<
+            unsafe extern "C" fn(
+                observer: *mut std::ffi::c_void,
+                element: CFTypeRef,
+                notification: CFStringRef,
+                user_info: *mut std::ffi::c_void,
+            ),
+        >,
+        out_observer: *mut *mut std::ffi::c_void,
+    ) -> AXError;
+    fn AXObserverAddNotification(
+        observer: *mut std::ffi::c_void,
+        element: CFTypeRef,
+        notification: CFStringRef,
+        user_info: *mut std::ffi::c_void,
+    ) -> AXError;
+    fn AXObserverGetRunLoopSource(
+        observer: *mut std::ffi::c_void,
+    ) -> CFTypeRef;
 
     // CGEventTap
     fn CGEventTapCreate(
@@ -308,7 +335,12 @@ pub fn replace_selected_text_impl(pid: i32, text: &str) -> Result<(), String> {
     }
 
     // Tier 2: NSPasteboard + Cmd+V (via osascript)
-    tier2_pasteboard(text)
+    if tier2_pasteboard(text).is_ok() {
+        return Ok(());
+    }
+
+    // Tier 3: Character-by-character keystroke simulation (for Terminal, password fields)
+    tier3_keystrokes(text)
 }
 
 fn tier1_ax_set(pid: i32, text: &str) -> Result<(), String> {
@@ -406,16 +438,108 @@ fn paste_via_cg_event() -> Result<(), String> {
     Ok(())
 }
 
+// ── Tier 3: character-by-character keystroke simulation ─────────
+
+fn tier3_keystrokes(text: &str) -> Result<(), String> {
+    use core_graphics::event::{CGEvent, CGEventFlags};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    let src = CGEventSource::new(CGEventSourceStateID::Private)
+        .map_err(|_| "CGEventSource::new failed".to_string())?;
+
+    // First, delete the current selection with Backspace
+    let key_backspace: u16 = 51; // kVK_Delete
+    let down = CGEvent::new_keyboard_event(src.clone(), key_backspace, true)
+        .map_err(|_| "key down failed".to_string())?;
+    down.post(core_graphics::event::CGEventTapLocation::HID);
+    let up = CGEvent::new_keyboard_event(src.clone(), key_backspace, false)
+        .map_err(|_| "key up failed".to_string())?;
+    up.post(core_graphics::event::CGEventTapLocation::HID);
+
+    thread::sleep(Duration::from_millis(20));
+
+    // Then type each character
+    for ch in text.chars() {
+        let key_code = char_to_key_code(ch);
+        let shift = ch.is_uppercase() || matches!(ch, '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '_' | '+' | '{' | '}' | '|' | ':' | '"' | '<' | '>' | '?' | '~');
+
+        let down = CGEvent::new_keyboard_event(src.clone(), key_code, true)
+            .map_err(|_| "char key down failed".to_string())?;
+        if shift {
+            down.set_flags(CGEventFlags::CGEventFlagShift);
+        }
+        down.post(core_graphics::event::CGEventTapLocation::HID);
+
+        let up = CGEvent::new_keyboard_event(src.clone(), key_code, false)
+            .map_err(|_| "char key up failed".to_string())?;
+        up.post(core_graphics::event::CGEventTapLocation::HID);
+
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    Ok(())
+}
+
+fn char_to_key_code(ch: char) -> u16 {
+    match ch {
+        'a' | 'A' => 0, 'b' | 'B' => 11, 'c' | 'C' => 8, 'd' | 'D' => 2,
+        'e' | 'E' => 14, 'f' | 'F' => 3, 'g' | 'G' => 5, 'h' | 'H' => 4,
+        'i' | 'I' => 34, 'j' | 'J' => 38, 'k' | 'K' => 40, 'l' | 'L' => 37,
+        'm' | 'M' => 46, 'n' | 'N' => 45, 'o' | 'O' => 31, 'p' | 'P' => 35,
+        'q' | 'Q' => 12, 'r' | 'R' => 15, 's' | 'S' => 1, 't' | 'T' => 17,
+        'u' | 'U' => 32, 'v' | 'V' => 9, 'w' | 'W' => 13, 'x' | 'X' => 7,
+        'y' | 'Y' => 16, 'z' | 'Z' => 6,
+        '0' => 29, '1' => 18, '2' => 19, '3' => 20, '4' => 21,
+        '5' => 23, '6' => 22, '7' => 26, '8' => 28, '9' => 25,
+        ' ' => 49, '.' => 47, ',' => 43, '-' => 27, '=' => 24,
+        '[' => 33, ']' => 30, '\\' => 42, ';' => 41, '\'' => 39,
+        '/' => 44, '`' => 50, '\n' => 36, '\t' => 48,
+        _ => 49, // space as fallback
+    }
+}
+
 // ── Permission check ───────────────────────────────────────────────
 
 pub fn trusted_impl() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+// ── Role detection (Item 5: password field suppression) ────────
+
+/// Check if the currently focused element is a secure text field (password field).
+pub fn is_secure_text_field(pid: i32) -> Result<bool, String> {
+    unsafe {
+        let app = get_app_element(pid)?;
+        let focused = get_focused_element(app);
+        release(app);
+
+        let focused = focused?;
+        let mut role_val: CFTypeRef = std::ptr::null();
+        let a = attr("AXRole");
+        let err = AXUIElementCopyAttributeValue(focused, attr_ref(&a), &mut role_val);
+        release(focused);
+
+        if err != kAXErrorSuccess {
+            return Ok(false);
+        }
+        if role_val.is_null() {
+            return Ok(false);
+        }
+
+        let cf_str = CFString::wrap_under_create_rule(role_val as *const _);
+        let role = cf_str.to_string();
+        Ok(role == "AXSecureTextField")
+    }
+}
+
 // ── Event monitoring ───────────────────────────────────────────────
 
 fn start_event_thread(running: Arc<AtomicBool>, tx: mpsc::Sender<AccessibilityEvent>) {
-    // Try CGEventTap first
+    // Try AXObserver first (native selection change notifications)
+    if let Ok(()) = start_ax_observer(&running, &tx) {
+        return;
+    }
+    // Fallback to CGEventTap
     if let Ok(()) = start_event_tap(&running, &tx) {
         return;
     }
@@ -469,6 +593,94 @@ fn start_event_tap(_running: &AtomicBool, tx: &mpsc::Sender<AccessibilityEvent>)
         }
 
         CGEventTapEnable(tap, true);
+
+        let rl = CFRunLoop::get_current();
+        let default_mode = core_foundation::runloop::kCFRunLoopDefaultMode;
+        CFRunLoopAddSource(
+            rl.as_concrete_TypeRef() as CFTypeRef,
+            source,
+            default_mode as CFTypeRef,
+        );
+
+        // Run loop blocks this thread
+        CFRunLoop::run_current();
+    }
+
+    Ok(())
+}
+
+// ── AXObserver (Item 4: native selection change monitoring) ────
+
+type CFStringRef = CFTypeRef;
+
+extern "C" fn ax_observer_callback(
+    _observer: *mut std::ffi::c_void,
+    _element: CFTypeRef,
+    _notification: CFStringRef,
+    user_info: *mut std::ffi::c_void,
+) {
+    if user_info.is_null() {
+        return;
+    }
+    let tx_ptr = user_info as *const mpsc::Sender<AccessibilityEvent>;
+    let pid = frontmost_pid_impl().unwrap_or(0);
+    if pid > 0 {
+        if let Ok(Some(text)) = selected_text_impl(pid) {
+            let _ = unsafe { (*tx_ptr).send(AccessibilityEvent::SelectionChanged { pid, text }) };
+        }
+    }
+}
+
+fn start_ax_observer(_running: &AtomicBool, tx: &mpsc::Sender<AccessibilityEvent>) -> Result<(), String> {
+    let pid = match frontmost_pid_impl() {
+        Some(p) => p,
+        None => return Err("no frontmost app".into()),
+    };
+
+    let tx_box = Box::new(tx.clone());
+    let user_info = Box::into_raw(tx_box) as *mut std::ffi::c_void;
+
+    unsafe {
+        let mut observer: *mut std::ffi::c_void = std::ptr::null_mut();
+        let err = AXObserverCreate(
+            pid,
+            Some(ax_observer_callback),
+            &mut observer,
+        );
+
+        if err != kAXErrorSuccess || observer.is_null() {
+            let _ = Box::from_raw(user_info);
+            return Err(format!("AXObserverCreate failed: {}", err));
+        }
+
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
+            let _ = Box::from_raw(user_info);
+            return Err("AXUIElementCreateApplication returned null".into());
+        }
+
+        let notif = CFString::new("AXSelectedTextChanged");
+        let notif_ref = notif.as_concrete_TypeRef() as CFTypeRef;
+
+        let add_err = AXObserverAddNotification(
+            observer,
+            app,
+            notif_ref,
+            user_info,
+        );
+
+        release(app);
+
+        if add_err != kAXErrorSuccess {
+            let _ = Box::from_raw(user_info);
+            return Err(format!("AXObserverAddNotification failed: {}", add_err));
+        }
+
+        let source = AXObserverGetRunLoopSource(observer);
+        if source.is_null() {
+            let _ = Box::from_raw(user_info);
+            return Err("AXObserverGetRunLoopSource returned null".into());
+        }
 
         let rl = CFRunLoop::get_current();
         let default_mode = core_foundation::runloop::kCFRunLoopDefaultMode;

@@ -70,6 +70,52 @@ pub fn default_tools() -> Vec<ToolDefinition> {
                 "required": ["path"]
             }),
         },
+        ToolDefinition {
+            name: "write_file".into(),
+            description: "Write content to a file under the user's home directory. Creates parent directories if needed. Asks for confirmation before overwriting existing files.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path from home directory (e.g., 'Documents/notes.txt')"
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The content to write to the file"
+                    }
+                },
+                "required": ["path", "content"]
+            }),
+        },
+        ToolDefinition {
+            name: "run_terminal_command".into(),
+            description: "Run a shell command and return its output. Limited to safe commands: ls, cat, pwd, echo, whoami, date, which, head, tail, wc, sort, uniq, grep, find, diff, stat, du, df, ps, env, printenv. Destructive commands (rm, sudo, chmod, curl, wget, mkdir, touch) require explicit user confirmation.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "The shell command to run"
+                    }
+                },
+                "required": ["command"]
+            }),
+        },
+        ToolDefinition {
+            name: "search_web".into(),
+            description: "Search the web by making an HTTP GET request to a URL and returning the response text. Read-only, no data modification.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "The URL to fetch (must be https://)"
+                    }
+                },
+                "required": ["url"]
+            }),
+        },
     ]
 }
 
@@ -95,7 +141,7 @@ pub fn run_agent_loop(
     let max_turns: usize = 10;
     let mut full_output = String::new();
 
-    for turn in 0..max_turns {
+    for _turn in 0..max_turns {
         if _cancel_flag.load(Ordering::SeqCst) {
             return Err(AppError::new(codes::CANCELLED)
                 .message("Agent was cancelled by user").recoverable(true));
@@ -416,6 +462,9 @@ mod tests {
         assert!(tools.iter().any(|t| t.name == "edit_selected_text"));
         assert!(tools.iter().any(|t| t.name == "get_selected_text"));
         assert!(tools.iter().any(|t| t.name == "read_file"));
+        assert!(tools.iter().any(|t| t.name == "write_file"));
+        assert!(tools.iter().any(|t| t.name == "run_terminal_command"));
+        assert!(tools.iter().any(|t| t.name == "search_web"));
     }
 
     #[test]
@@ -423,6 +472,8 @@ mod tests {
         let tools = default_tools();
         let edit = tools.iter().find(|t| t.name == "edit_selected_text").unwrap();
         assert_eq!(edit.parameters["required"][0], "new_text");
+        let write = tools.iter().find(|t| t.name == "write_file").unwrap();
+        assert_eq!(write.parameters["required"].as_array().unwrap().len(), 2);
     }
 
     #[test]
