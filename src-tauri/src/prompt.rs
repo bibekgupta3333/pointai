@@ -1,14 +1,12 @@
 use crate::session::{CaptureMode, MessageRole, Session};
 
 /// ── Configuration ────────────────────────────────────────────────────
-
 const MAX_PROMPT_LENGTH: usize = 8000;
 const MAX_TEXT_LENGTH: usize = 2000;
 const MAX_HISTORY: usize = 10;
 const MAX_MESSAGE_LENGTH: usize = 2000;
 
 /// ── Public API ───────────────────────────────────────────────────────
-
 /// Build a complete prompt from a session, using mode-appropriate template
 /// and safe truncation at every level.
 pub fn build_prompt(session: &Session) -> String {
@@ -19,7 +17,6 @@ pub fn build_prompt(session: &Session) -> String {
 }
 
 /// ── Templates ────────────────────────────────────────────────────────
-
 fn build_text_prompt(session: &Session) -> String {
     let mut parts: Vec<String> = Vec::new();
 
@@ -55,7 +52,6 @@ fn build_region_prompt(session: &Session) -> String {
 }
 
 /// ── Helpers ──────────────────────────────────────────────────────────
-
 fn context_header(session: &Session) -> String {
     format!(
         "App: {}\nCursor: ({}, {})",

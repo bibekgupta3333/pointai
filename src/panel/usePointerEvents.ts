@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
 import type { Action } from "./state";
@@ -23,14 +24,6 @@ interface ErrorPayload {
   error: string;
   message: string;
 }
-
-const EVENTS = [
-  "pointer://provider-start",
-  "pointer://provider-chunk",
-  "pointer://provider-done",
-  "pointer://provider-error",
-  "pointer://session-updated",
-] as const;
 
 export function usePointerEvents(dispatch: React.Dispatch<Action>) {
   const unlisteners = useRef<UnlistenFn[]>([]);
@@ -70,6 +63,16 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
 
         listen<string>("pointer://session-updated", () => {
           // Session was persisted — could reload it via replay_last_session
+        }),
+
+        listen("pointer://selection-detected", () => {
+          // Triggered by Rust monitoring when text selection is detected
+          invoke("handle_text_selection").catch(() => {});
+        }),
+
+        listen("pointer://hotkey-triggered", () => {
+          // Triggered by Option+Space global hotkey
+          invoke("trigger_selection_via_clipboard").catch(() => {});
         }),
       ]);
 

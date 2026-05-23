@@ -31,6 +31,7 @@ pub trait AccessibilityProvider: Send + Sync {
     fn start_monitoring(&self, tx: mpsc::Sender<AccessibilityEvent>) -> Result<(), String>;
     fn stop_monitoring(&self);
     fn is_secure_field(&self, pid: i32) -> Result<bool, String>;
+    fn set_hotkey_cooldown(&self) {} // Default no-op for mock provider
 }
 
 pub fn create_provider() -> Box<dyn AccessibilityProvider> {

@@ -327,12 +327,12 @@ fn rebuild_index(storage: &StorageLayout) -> Result<Vec<SessionSummary>, AppErro
 
     for entry in read_dir.flatten() {
         let path = entry.path();
-        if path.extension().map_or(true, |ext| ext != "json") {
+        if !matches!(path.extension(), Some(ext) if ext == "json") {
             continue;
         }
-        if path
+        if !path
             .file_stem()
-            .map_or(true, |name| !name.to_string_lossy().starts_with("ses_"))
+            .is_some_and(|name| name.to_string_lossy().starts_with("ses_"))
         {
             continue;
         }
@@ -344,7 +344,7 @@ fn rebuild_index(storage: &StorageLayout) -> Result<Vec<SessionSummary>, AppErro
         }
     }
 
-    summaries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    summaries.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     summaries.truncate(INDEX_MAX);
     let _ = save_index(storage, &summaries);
     Ok(summaries)

@@ -4,7 +4,6 @@ use crate::context::get_mouse_position;
 use crate::settings::{AppSettings, DockMode};
 
 /// ── Constants ────────────────────────────────────────────────────────
-
 const PANEL_WIDTH: f64 = 440.0;
 const PANEL_HEIGHT: f64 = 600.0;
 const PANEL_OFFSET: f64 = 24.0;
@@ -18,7 +17,6 @@ const BOT_LABEL: &str = "bot";
 const BOT_SIZE: f64 = 44.0;
 
 /// ── Launch-time args (kept for backward compat with Node agent) ──────
-
 #[derive(Debug, Clone, Copy)]
 pub struct LaunchOptions {
     pub x: i32,
@@ -60,7 +58,6 @@ impl LaunchOptions {
 }
 
 /// ── Screen helpers ───────────────────────────────────────────────────
-
 fn screen_size(app: &AppHandle) -> (f64, f64) {
     app.get_webview_window(WINDOW_LABEL)
         .and_then(|w| w.current_monitor().ok().flatten())
@@ -72,7 +69,6 @@ fn screen_size(app: &AppHandle) -> (f64, f64) {
 }
 
 /// ── Positioning ──────────────────────────────────────────────────────
-
 fn clamp_position(x: f64, y: f64, w: f64, h: f64, sw: f64, sh: f64) -> (f64, f64) {
     (x.clamp(0.0, (sw - w).max(0.0)), y.clamp(0.0, (sh - h).max(0.0)))
 }
@@ -110,10 +106,10 @@ fn compute_dock_position(dock: DockMode, sw: f64, sh: f64, saved_x: Option<f64>,
 }
 
 /// ── Window creation ─────────────────────────────────────────────────
-
 pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()> {
     // Prevent duplicate windows
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
+        eprintln!("[pointer] MAIN: already exists, focusing");
         let _ = window.set_focus();
         return Ok(());
     }
@@ -129,7 +125,6 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
         compute_dock_position(settings.dock, sw, sh, settings.window_x, settings.window_y)
     } else if let (Some(wx), Some(wy)) = (settings.window_x, settings.window_y) {
         let clamped = clamp_position(wx, wy, PANEL_WIDTH, PANEL_HEIGHT, sw, sh);
-        // If saved position is far from current screen, use cursor instead
         if (wx - clamped.0).abs() > 50.0 || (wy - clamped.1).abs() > 50.0 {
             compute_cursor_position(cursor, sw, sh)
         } else {
@@ -147,23 +142,39 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
         (PANEL_WIDTH, PANEL_HEIGHT)
     };
 
+    eprintln!("[pointer] MAIN: at ({:.0},{:.0}) {:.0}x{:.0}", pos_x, pos_y, w, h);
+
     let window = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .inner_size(w, h)
         .position(pos_x, pos_y)
+        .visible(true)
         .build()?;
 
-    // Save position on move
+    // Save position on move; hide panel instead of closing so bot reappears
+    let handle = app.handle().clone();
     window.on_window_event(move |event| {
-        if let tauri::WindowEvent::Moved(pos) = event {
-            let storage = crate::storage::StorageLayout::new();
-            if let Ok(mut s) = AppSettings::load(&storage) {
-                s.window_x = Some(pos.x as f64);
-                s.window_y = Some(pos.y as f64);
-                let _ = s.save(&storage);
+        match event {
+            tauri::WindowEvent::Moved(pos) => {
+                let storage = crate::storage::StorageLayout::new();
+                if let Ok(mut s) = AppSettings::load(&storage) {
+                    s.window_x = Some(pos.x as f64);
+                    s.window_y = Some(pos.y as f64);
+                    let _ = s.save(&storage);
+                }
             }
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                if let Some(bot) = handle.get_webview_window(BOT_LABEL) {
+                    let _ = bot.show();
+                }
+                if let Some(panel) = handle.get_webview_window(WINDOW_LABEL) {
+                    let _ = panel.hide();
+                }
+            }
+            _ => {}
         }
     });
 
@@ -171,7 +182,6 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
 }
 
 /// ── Floating bot window ──────────────────────────────────────────────
-
 pub fn create_bot_window(app: &App) -> tauri::Result<()> {
     let storage = crate::storage::StorageLayout::new();
     let settings = AppSettings::load(&storage).unwrap_or_default();
@@ -194,6 +204,7 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
         .resizable(false)
         .inner_size(BOT_SIZE, BOT_SIZE)
         .position(bx, by)
+        .visible(true)
         .build()?;
 
     let _label = BOT_LABEL.to_string();
@@ -212,7 +223,6 @@ pub fn create_bot_window(app: &App) -> tauri::Result<()> {
 }
 
 /// ── Setup wizard window ────────────────────────────────────────────
-
 pub fn create_setup_window(app: &App) -> tauri::Result<()> {
     // Prevent duplicate windows
     if let Some(window) = app.get_webview_window("setup") {
@@ -220,7 +230,7 @@ pub fn create_setup_window(app: &App) -> tauri::Result<()> {
         return Ok(());
     }
 
-    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html?mode=setup".into()))
+    WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("index.html?mode=setup".into()))
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -241,21 +251,36 @@ pub fn toggle_bot(app_handle: AppHandle) -> Result<(), String> {
     }
 }
 
-/// Show and focus the main panel.
+/// Show and focus the main panel, hide the bot.
 #[tauri::command]
 pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), String> {
     if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
-        Ok(())
-    } else {
-        // Create main window if it doesn't exist
-        Err("Main window not available".into())
     }
+    // Hide the bot when the panel opens
+    if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
+        let _ = bot.hide();
+    }
+    if app_handle.get_webview_window(WINDOW_LABEL).is_none() {
+        return Err("Main window not available".into());
+    }
+    Ok(())
+}
+
+/// Show the bot and hide the main panel.
+#[tauri::command]
+pub fn show_bot(app_handle: AppHandle) -> Result<(), String> {
+    if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
+        let _ = bot.show();
+    }
+    if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
+        let _ = window.hide();
+    }
+    Ok(())
 }
 
 /// ── Runtime commands ─────────────────────────────────────────────────
-
 #[tauri::command]
 pub fn set_window_position(app_handle: AppHandle, x: f64, y: f64) -> Result<(), String> {
     let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or("Window not found")?;

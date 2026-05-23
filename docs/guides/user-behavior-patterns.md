@@ -1,356 +1,150 @@
 # User Behavior Patterns
 
-Pointer should be designed around **micro-moments of friction**: the small moments where a user pauses, squints, hesitates, or thinks, “What does this mean?”
+Pointer is designed around **micro-moments of friction**: the small moments where a user pauses, squints, hesitates, or thinks, "What does this mean?"
 
-The core habit we want to create is:
+## How to Use Pointer
 
-```txt
-When something on screen creates friction → select it → press Option+Space → act on Pointer’s suggestions
+### Manual Trigger (Primary) — Option+Space
+
+Select text in **any app** (Chrome, VS Code, Notes, Terminal, Slack, Safari) and press **Option+Space**:
+
+```
+Select text → Option+Space → Popup shows text + AI actions → Click or Ask
 ```
 
-## Primary Behavior Loop
+This is the **primary** interaction. It works universally because Pointer simulates Cmd+C to read the selection via clipboard, bypassing per-app Accessibility API inconsistencies.
 
-```txt
-Notice something → Select/capture it → Invoke Pointer → Choose next action → Continue working
-```
+### What Happens
 
-Pointer should not feel like “open another AI chat.” It should feel like an instant contextual action layer attached to the user’s current focus.
+When you press Option+Space:
+
+1. Pointer silently copies your selection (Cmd+C) → reads clipboard → restores original clipboard
+2. A popup appears near your cursor showing:
+   - **Selected text** in a card
+   - **AI suggestion chips** (Summarize, Explain, Fix grammar, etc.)
+   - **"Ask Pointer..."** button to open the full chat panel
+3. Click a chip → AI executes the action
+4. Click "Ask Pointer..." → opens the full panel for conversation
+
+### Auto-Detection (Passive)
+
+Pointer also passively monitors the frontmost app via polling (every 300ms). When it detects text selection changes, it shows a compact chip bar (without the text card). This works via multiple fallback strategies:
+
+- **Clipboard** (primary) — Cmd+C simulation, works in all apps
+- **AX API** (fallback) — focused element → window → deep child → app-level
+- **Mouse position** (bounds fallback) — popup positions near cursor
 
 ---
 
-# Best User Behaviors for Pointer
+## Core Behaviors
 
-## 1. Confusion Moment
+### 1. Confusion Moment
 
 The user sees something they do not understand.
 
-```txt
-error / unfamiliar text / code / warning → select → Pointer explains
+```
+error / unfamiliar text / code / warning → select → Option+Space → [Explain]
 ```
 
-### Examples
+**Examples**: Terminal error, browser console error, AWS permission error, Kubernetes failure, unknown config value, unfamiliar code block, system dialog.
 
-- Terminal error
-- Browser console error
-- AWS permission error
-- Kubernetes failure
-- Unknown config value
-- Unfamiliar code block
-- System dialog
+**UX Goal**: Pointer is the reflex for "I don't understand this."
 
-### Good Pointer Actions
+### 2. Fix Moment
 
-```txt
-[Explain this]
-[Root cause]
-[Exact fix]
-[Explain simply]
+The user wants text or code fixed in-place.
+
+```
+text / code with issues → select → Option+Space → [Fix grammar] / [Fix code]
 ```
 
-### UX Goal
+Pointer rewrites the selected text inline (for edit actions) or opens the panel.
 
-Make Pointer the reflex for:
+**UX Goal**: Pointer is the reflex for "Fix this."
 
-> “I don’t understand this.”
+### 3. Decision Moment
 
----
+The user understands the text but does not know what to do next.
 
-## 2. Decision Moment
-
-The user understands the text, but does not know what to do next.
-
-```txt
-alert / warning / log / PR comment → select → Pointer recommends next step
+```
+alert / warning / log / PR comment → select → Option+Space → [Next step]
 ```
 
-### Examples
+**UX Goal**: Pointer is the reflex for "What should I do next?"
 
-- “Is this warning serious?”
-- “Should I retry or rollback?”
-- “What should I check first?”
-- “Is this PR comment blocking?”
-- “What is the safest next command?”
-
-### Good Pointer Actions
-
-```txt
-[What should I do?]
-[Risk level]
-[Next step]
-[Checklist]
-```
-
-### UX Goal
-
-Make Pointer the reflex for:
-
-> “What should I do next?”
-
----
-
-## 3. Rewrite Moment
+### 4. Rewrite Moment
 
 The user sees or writes text and wants a better version.
 
-```txt
-message / email / comment / ticket → select → Pointer rewrites or drafts
+```
+message / email / comment / ticket → select → Option+Space → [Improve writing]
 ```
 
-### Examples
+**UX Goal**: Pointer is the reflex for "Help me say this better."
 
-- Slack message
-- Email reply
-- Customer support ticket
-- PR review comment
-- Incident update
-- Meeting note
-
-### Good Pointer Actions
-
-```txt
-[Draft reply]
-[Make shorter]
-[More professional]
-[Friendlier tone]
-```
-
-### UX Goal
-
-Make Pointer the reflex for:
-
-> “Help me say this better.”
-
----
-
-## 4. Learning Moment
+### 5. Learning Moment
 
 The user wants quick understanding without leaving the current app.
 
-```txt
-code / docs / article / paragraph → select → Pointer teaches quickly
+```
+code / docs / article / paragraph → select → Option+Space → [Explain] / [Summarize]
 ```
 
-### Examples
+**UX Goal**: Pointer is the reflex for "Teach me this quickly."
 
-- API documentation
-- Code function
-- Legal/technical paragraph
-- Architecture text
-- Database query
-- Config file
-
-### Good Pointer Actions
-
-```txt
-[Explain]
-[Summarize]
-[ELI5]
-[Key points]
-```
-
-### UX Goal
-
-Make Pointer the reflex for:
-
-> “Teach me this quickly.”
-
----
-
-## 5. Action Moment
+### 6. Action Moment
 
 The user needs a command, fix, or concrete next step.
 
-```txt
-error / task / instruction → select → Pointer gives actionable output
+```
+error / task / instruction → select → Option+Space → [Give command]
 ```
 
-### Examples
-
-- npm install failure
-- Git conflict
-- AWS IAM error
-- Docker build issue
-- kubectl error
-- CI/CD failure
-
-### Good Pointer Actions
-
-```txt
-[Give command]
-[Step-by-step]
-[Fix safely]
-[Verify fix]
-```
-
-### UX Goal
-
-Make Pointer the reflex for:
-
-> “Give me the exact next action.”
+**UX Goal**: Pointer is the reflex for "Give me the exact next action."
 
 ---
 
-## 6. Visual Inspection Moment
+## Popup Layout
 
-The user sees something visual that cannot be captured well as text.
+When triggered (Option+Space or auto-detect):
 
-```txt
-chart / dashboard / dialog / design → Option+R → Pointer analyzes region
+```
+┌──────────────────────────────────┐
+│ Selected text                    │  ← card (only for Option+Space trigger)
+│ "AccessDeniedException: User is  │
+│  not authorized..."              │
+├──────────────────────────────────┤
+│ [Explain] [Summarize] [Fix it]   │  ← AI suggestion chips
+├──────────────────────────────────┤
+│ 🔍 Ask Pointer...                │  ← opens full panel
+└──────────────────────────────────┘
 ```
 
-### Examples
+The popup window auto-resizes to fit content. Press **Escape** to dismiss. Auto-hides after 10 seconds of inactivity.
 
-- CloudWatch graph
-- Dashboard anomaly
-- Error dialog
-- UI mockup
-- Screenshot in a browser
-- Table/chart
+## Full Panel Layout
 
-### Good Pointer Actions
+When you click "Ask Pointer..." or send a follow-up:
 
-```txt
-[Describe this]
-[Find anomaly]
-[Summarize trend]
-[What changed?]
+```
+┌──────────────────────────────────┐
+│ Pointer  ─── provider: opencode  │
+├──────────────────────────────────┤
+│ Chrome — "AccessDeniedException" │  ← context card
+├──────────────────────────────────┤
+│ Ready                            │
+├──────────────────────────────────┤
+│ 💬 Here's what this error means: │  ← assistant response
+│ ...                              │
+├──────────────────────────────────┤
+│ [Explain this] [Fix it] [Summ..] │  ← suggested follow-ups
+├──────────────────────────────────┤
+│ Ask Pointer...            ──▶   │  ← composer
+└──────────────────────────────────┘
 ```
 
-### UX Goal
+## The Core Habit
 
-Make Pointer the reflex for:
-
-> “Look at this part of my screen.”
-
----
-
-# Context-Aware Suggestions
-
-Pointer should not always show the same buttons. Suggestions should adapt to what was captured.
-
-## Error-like Text
-
-Trigger signals:
-
-- `Error`
-- `Exception`
-- `failed`
-- `denied`
-- stack traces
-- exit codes
-- HTTP 4xx/5xx
-
-Suggested actions:
-
-```txt
-[Root cause]
-[Exact fix]
-[Give command]
-[Explain simply]
-```
-
-## Code-like Text
-
-Trigger signals:
-
-- braces, imports, functions
-- file paths
-- stack frames
-- syntax keywords
-
-Suggested actions:
-
-```txt
-[Explain]
-[Find bug]
-[Refactor]
-[Add tests]
-```
-
-## Message-like Text
-
-Trigger signals:
-
-- conversational text
-- email formatting
-- questions from another person
-- Slack/Teams tone
-
-Suggested actions:
-
-```txt
-[Draft reply]
-[Make shorter]
-[Change tone]
-[Extract tasks]
-```
-
-## Long Informational Text
-
-Trigger signals:
-
-- long paragraphs
-- docs/articles
-- policy text
-- meeting notes
-
-Suggested actions:
-
-```txt
-[Summarize]
-[Key points]
-[Action items]
-[ELI5]
-```
-
-## Region/Image Capture
-
-Suggested actions:
-
-```txt
-[Describe]
-[Find issue]
-[Summarize trend]
-[What should I do?]
-```
-
----
-
-# Product Design Implication
-
-The first version of Pointer can answer automatically, but the stronger product behavior is a **context action menu + conversation**.
-
-Instead of only:
-
-```txt
-select text → Pointer explains it
-```
-
-Design toward:
-
-```txt
-select text → Pointer shows context + likely actions → user chooses/explores → conversation continues
-```
-
-## Recommended Default Panel Layout
-
-```txt
-Pointer captured this from Chrome
-“AccessDeniedException: User is not authorized…”
-
-Suggested actions:
-[Root cause] [Exact fix] [Give command] [Explain simply]
-
-Answer:
-...
-
-Ask a follow-up…
-```
-
-## Habit to Build
-
-The user should learn:
-
-> Whenever I pause on something on screen, I can ask Pointer without leaving my work.
+> Whenever I pause on something on screen, I can press **Option+Space** and Pointer helps without leaving my work.
 
 That is the core behavior loop.

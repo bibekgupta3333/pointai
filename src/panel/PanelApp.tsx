@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useReducer } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
 import {
@@ -115,26 +114,7 @@ export function PanelApp() {
   const params = new URLSearchParams(window.location.search);
   const windowMode = params.get("mode");
 
-  if (windowMode === "suggestion") {
-    return <SuggestionPopup />;
-  }
-
-  if (windowMode === "bot") {
-    return <FloatingBot />;
-  }
-
-  if (windowMode === "setup") {
-    return <SetupWizard />;
-  }
-
-  if (windowMode === "toast") {
-    return <EditToast />;
-  }
-
-  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";
-  const mode = hasContent ? "structured" : "empty" as const;
-  const visible = true;
-
+  // All hooks must be before early returns (rules-of-hooks)
   // Restore last session on mount
   useEffect(() => {
     let cancelled = false;
@@ -158,7 +138,7 @@ export function PanelApp() {
       } catch { /* no session */ }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [dispatch]);
 
   // Esc → toggle mini mode
   useEffect(() => {
@@ -171,6 +151,7 @@ export function PanelApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // All callbacks must be defined before early returns (rules-of-hooks)
   const handleSend = useCallback(
     async (text: string) => {
       if (!state.sessionId) return;
@@ -180,7 +161,7 @@ export function PanelApp() {
         await invoke("send_message", { sessionId: state.sessionId, message: text });
       } catch { /* handled by events */ }
     },
-    [state.sessionId],
+    [state.sessionId, dispatch],
   );
 
   const handleCancel = useCallback(async () => {
@@ -191,6 +172,25 @@ export function PanelApp() {
 
   const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
 
+  // Mode-specific renders (hooks are all before this point)
+  if (windowMode === "suggestion") {
+    return <SuggestionPopup />;
+  }
+
+  if (windowMode === "bot") {
+    return <FloatingBot />;
+  }
+
+  if (windowMode === "setup") {
+    return <SetupWizard />;
+  }
+
+  if (windowMode === "toast") {
+    return <EditToast />;
+  }
+
+  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";
+  const mode = hasContent ? "structured" : "empty" as const;
   const canSend = state.status !== "streaming" && state.sessionId !== null && state.provider !== null;
   const error = state.error;
   const panelState = state.status === "error" ? "error"
@@ -201,7 +201,7 @@ export function PanelApp() {
   return (
     <main
       id="content"
-      className={visible ? "visible" : ""}
+      className="visible"
       data-panel-state={panelState}
       aria-live="polite"
     >

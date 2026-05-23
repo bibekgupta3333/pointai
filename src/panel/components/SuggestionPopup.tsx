@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 
 interface SuggestionData {
   category: string;
@@ -9,6 +9,11 @@ interface SuggestionData {
   icon: string;
   promptTemplate: string;
   isEditAction: boolean;
+}
+
+interface ShowEvent {
+  suggestions: SuggestionData[];
+  selectedText?: string;
 }
 
 function Chip({ chip, onAction, isActive, isDone }: { chip: SuggestionData; onAction: (c: SuggestionData) => void; isActive: boolean; isDone: boolean }) {
@@ -24,46 +29,80 @@ function Chip({ chip, onAction, isActive, isDone }: { chip: SuggestionData; onAc
 
 export function SuggestionPopup() {
   const [suggestions, setSuggestions] = useState<SuggestionData[]>([]);
-  const [pid, setPid] = useState(0);
   const [selectedText, setSelectedText] = useState("");
+  const [pid, setPid] = useState(0);
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [doneChip, setDoneChip] = useState<string | null>(null);
   const hideTimer = useRef<number | null>(null);
   const debounceTimer = useRef<number | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // Auto-resize window to fit content
+  const resizeToContent = useCallback(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    // Measure both min-height options: with text and without
+    const height = Math.max(60, el.scrollHeight + 4);
+    const win = getCurrentWindow();
+    win.setSize(new PhysicalSize(420, height)).catch(() => {});
+  }, []);
 
   useEffect(() => {
-    let cleanup: (() => void) | undefined;
+    // Ensure popup content starts from top
+    const root = document.getElementById("root");
+    if (root) root.style.alignItems = "flex-start";
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
 
     (async () => {
-      // Listen for suggestion data from Rust with debounce
-      cleanup = await listen<{ suggestions: SuggestionData[] }>("pointer://suggestion-show", (event) => {
-        if (debounceTimer.current !== null) {
-          clearTimeout(debounceTimer.current);
-        }
-        debounceTimer.current = window.setTimeout(() => {
-          setSuggestions(event.payload.suggestions);
-          setActiveChip(null);
-          setDoneChip(null);
-          if (hideTimer.current !== null) {
-            clearTimeout(hideTimer.current);
-            hideTimer.current = null;
+      // Poll for suggestion data (avoids race condition where event fires before mount)
+      for (let i = 0; i < 15; i++) {
+        if (cancelled) return;
+        try {
+          const data = await invoke<any>("get_suggestion_data");
+          if (data) {
+            setSuggestions(data.suggestions ?? []);
+            setSelectedText(data.selected_text ?? "");
+            setActiveChip(null);
+            setDoneChip(null);
+            if (hideTimer.current !== null) {
+              clearTimeout(hideTimer.current);
+              hideTimer.current = null;
+            }
+            break;
           }
-        }, 200);
+        } catch { /* no data yet */ }
+        await new Promise(r => setTimeout(r, 100));
+      }
+
+      // Fallback: also listen for event (backward compatibility)
+      const cleanup = await listen<ShowEvent>("pointer://suggestion-show", (event) => {
+        if (cancelled) return;
+        setSuggestions(event.payload.suggestions ?? []);
+        setSelectedText(event.payload.selectedText ?? "");
+        setActiveChip(null);
+        setDoneChip(null);
       });
 
-      // Fetch initial data — use local variable p (not stale state)
-      try {
-        const p = await invoke<number>("get_frontmost_pid");
-        setPid(p);
-        if (p > 0) {
-          const text = await invoke<string | null>("get_selected_text_cmd", { pid: p });
-          if (text) setSelectedText(text);
-        }
-      } catch { /* ignore */ }
+      if (!cancelled) {
+        try {
+          const p = await invoke<number>("get_frontmost_pid");
+          setPid(p);
+        } catch { /* ignore */ }
+      }
     })();
 
-    return () => { cleanup?.(); };
+    return () => { cancelled = true; };
   }, []);
+
+  // Resize after suggestions/text change
+  useEffect(() => {
+    if (suggestions.length > 0 || selectedText) {
+      requestAnimationFrame(resizeToContent);
+    }
+  }, [suggestions, selectedText, resizeToContent]);
 
   const handleAction = useCallback(async (chip: SuggestionData) => {
     setActiveChip(chip.category);
@@ -84,6 +123,20 @@ export function SuggestionPopup() {
       const win = getCurrentWindow();
       win.hide().catch(() => {});
     }
+  }, [pid, selectedText]);
+
+  const handleAskPointer = useCallback(async () => {
+    // Open the full panel with the selected text
+    try {
+      await invoke("execute_suggestion", {
+        pid,
+        promptTemplate: "",
+        selectedText,
+        isEditAction: false,
+      });
+    } catch { /* handled by execute_suggestion */ }
+    const win = getCurrentWindow();
+    win.hide().catch(() => {});
   }, [pid, selectedText]);
 
   // Auto-hide after 10s if no interaction
@@ -111,14 +164,40 @@ export function SuggestionPopup() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const hasContent = suggestions.length > 0 || selectedText.length > 0;
+
   return (
-    <div className="suggestion-popup">
-      {suggestions.length === 0 ? (
-        <div className="suggestion-chip suggestion-chip--loading">Loading...</div>
+    <div className="selection-popup" ref={contentRef}>
+      {selectedText && (
+        <div className="selection-popup__text">
+          <div className="selection-popup__text-label">Selected text</div>
+          <div className="selection-popup__text-body">{selectedText}</div>
+        </div>
+      )}
+
+      {!hasContent ? (
+        <div className="selection-popup__chips">
+          <div className="suggestion-chip suggestion-chip--loading">Loading...</div>
+        </div>
       ) : (
-        suggestions.map((chip) => (
-          <Chip key={chip.category} chip={chip} onAction={handleAction} isActive={activeChip === chip.category} isDone={doneChip === chip.category} />
-        ))
+        <>
+          <div className="selection-popup__chips">
+            {suggestions.map((chip) => (
+              <Chip key={chip.category} chip={chip} onAction={handleAction} isActive={activeChip === chip.category} isDone={doneChip === chip.category} />
+            ))}
+          </div>
+
+          {selectedText && (
+            <div className="selection-popup__footer">
+              <button className="selection-popup__ask-btn" onClick={handleAskPointer} type="button">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                  <path d="M8 1C4.14 1 1 4.14 1 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm0 12c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm1-7H7v4h2V6zm0-2H7v2h2V4z" fill="currentColor" />
+                </svg>
+                Ask Pointer...
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

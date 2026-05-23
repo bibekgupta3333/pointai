@@ -37,13 +37,20 @@ export function SetupWizard() {
     setChecking(false);
   }, []);
 
-  useEffect(() => { checkPermissions(); }, []);
+  useEffect(() => {
+    const interval = setInterval(checkPermissions, 2000);
+    const timer = setTimeout(checkPermissions, 100);
+    return () => { clearInterval(interval); clearTimeout(timer); };
+  }, [checkPermissions]);
 
   const handleOpenSettings = useCallback(() => {
     invoke("open_system_settings", { pane: "security" }).catch(() => {});
   }, []);
 
   const handleContinue = useCallback(async () => {
+    try {
+      await invoke("start_accessibility_monitoring");
+    } catch { /* monitoring may already be running */ }
     const win = getCurrentWindow();
     win.close().catch(() => {});
   }, []);

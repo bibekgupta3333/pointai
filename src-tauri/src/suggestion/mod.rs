@@ -144,6 +144,7 @@ pub struct SuggestionResponse {
     pub suggestions: Vec<Suggestion>,
     pub popup_x: f64,
     pub popup_y: f64,
+    pub selected_text: String,
 }
 
 // ── Suggestion engine ────────────────────────────────────────────
@@ -165,6 +166,7 @@ pub fn compute_suggestions(request: &SuggestionRequest, screen_size: (f64, f64))
         suggestions,
         popup_x,
         popup_y,
+        selected_text: request.selected_text.clone(),
     }
 }
 

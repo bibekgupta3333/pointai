@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "identifier": "com.pointer.panel",
   "build": {
-    "frontendDist": "../dist"
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist",
+    "beforeDevCommand": "npx vite",
+    "beforeBuildCommand": "npm run panel:build"
   },
   "app": {
     "windows": [],

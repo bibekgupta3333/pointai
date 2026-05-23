@@ -18,22 +18,7 @@ pub fn get_mouse_position() -> (f64, f64) {
 }
 
 pub fn get_clipboard() -> String {
-    std::process::Command::new("pbpaste")
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if s.is_empty() {
-                    None
-                } else {
-                    Some(s)
-                }
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default()
+    arboard::Clipboard::new().ok().and_then(|mut cb| cb.get_text().ok()).unwrap_or_default()
 }
 
 pub fn get_active_app() -> (String, String) {

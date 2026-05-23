@@ -1,11 +1,74 @@
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use std::sync::{Arc, Mutex};
 
 use crate::accessibility;
 use crate::error::{AppError, codes};
 
-use super::{compute_suggestions, SuggestionResponse, SuggestionRequest};
+use super::{compute_suggestions, SuggestionRequest, SuggestionResponse};
 
 const SUGGESTION_POPUP_LABEL: &str = "suggestion-popup";
+
+/// Managed state for hotkey-triggered suggestion data.
+/// Popup polls this on mount (avoids race condition with event emission).
+pub struct SuggestionState {
+    pub data: Arc<Mutex<Option<SuggestionResponse>>>,
+}
+
+impl SuggestionState {
+    pub fn new() -> Self {
+        Self { data: Arc::new(Mutex::new(None)) }
+    }
+    pub fn set(&self, response: SuggestionResponse) {
+        if let Ok(mut guard) = self.data.lock() {
+            *guard = Some(response);
+        }
+    }
+    pub fn take(&self) -> Option<SuggestionResponse> {
+        if let Ok(mut guard) = self.data.lock() {
+            guard.take()
+        } else {
+            None
+        }
+    }
+}
+
+/// Get screen size from the main webview window, or a default.
+fn screen_size(app_handle: &AppHandle) -> (f64, f64) {
+    app_handle
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| {
+            let s = m.size();
+            (s.width as f64, s.height as f64)
+        })
+        .unwrap_or((1440.0, 900.0))
+}
+
+/// Popup screen center fallback when selection bounds are unavailable.
+fn fallback_bounds(app_handle: &AppHandle) -> crate::accessibility::SelectionBounds {
+    let scr = screen_size(app_handle);
+    crate::accessibility::SelectionBounds {
+        x: scr.0 / 2.0 - 100.0,
+        y: scr.1 / 2.0,
+        width: 200.0,
+        height: 20.0,
+    }
+}
+
+/// Get position near cursor for the hotkey trigger popup.
+fn cursor_position_bounds() -> Option<crate::accessibility::SelectionBounds> {
+    let (x, y) = crate::context::get_mouse_position();
+    if x > 0.0 && y > 0.0 {
+        Some(crate::accessibility::SelectionBounds {
+            x,
+            y,
+            width: 10.0,
+            height: 10.0,
+        })
+    } else {
+        None
+    }
+}
 
 // ── Commands ────────────────────────────────────────────────────
 
@@ -14,6 +77,7 @@ const SUGGESTION_POPUP_LABEL: &str = "suggestion-popup";
 pub fn handle_text_selection(
     app_handle: AppHandle,
     state: tauri::State<'_, accessibility::commands::AccessibilityState>,
+    suggestion_state: tauri::State<'_, SuggestionState>,
 ) -> Result<SuggestionResponse, AppError> {
     let pid = state
         .provider
@@ -42,16 +106,11 @@ pub fn handle_text_selection(
             .recoverable(true)
     })?;
 
-    let bounds = state.provider.selection_bounds(pid).map_err(|e| {
-        AppError::new(codes::CONTEXT_CAPTURE_FAILED)
-            .message(e)
-            .recoverable(true)
-    })?
-    .ok_or_else(|| {
-        AppError::new("NO_BOUNDS")
-            .message("Could not determine selection position")
-            .recoverable(true)
-    })?;
+    // Use selection bounds if available, otherwise fall back to screen center
+    let bounds = match state.provider.selection_bounds(pid) {
+        Ok(Some(b)) => b,
+        _ => fallback_bounds(&app_handle),
+    };
 
     let request = SuggestionRequest {
         pid,
@@ -60,22 +119,70 @@ pub fn handle_text_selection(
         selection_bounds: bounds,
     };
 
-    // Get actual screen size for popup positioning
-    let screen_size = app_handle
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .map(|m| {
-            let s = m.size();
-            (s.width as f64, s.height as f64)
-        })
-        .unwrap_or((1440.0, 900.0));
-
-    let response = compute_suggestions(&request, screen_size);
+    let response = compute_suggestions(&request, screen_size(&app_handle));
 
     // Open or reposition the suggestion popup window
-    let _ = show_suggestion_window(&app_handle, &response);
+    let _ = show_suggestion_window(&app_handle, &response, &suggestion_state);
 
     Ok(response)
+}
+
+/// Called when user presses Option+Space. Uses Cmd+C clipboard to read text in ANY app.
+#[tauri::command]
+pub fn trigger_selection_via_clipboard(
+    app_handle: AppHandle,
+    state: tauri::State<'_, accessibility::commands::AccessibilityState>,
+    suggestion_state: tauri::State<'_, SuggestionState>,
+) -> Result<SuggestionResponse, AppError> {
+    let pid = state.provider.frontmost_pid()
+        .or_else(|| accessibility::macos::frontmost_pid_impl())
+        .ok_or_else(|| {
+            AppError::new(codes::CONTEXT_CAPTURE_FAILED)
+                .message("Could not determine frontmost app")
+                .recoverable(true)
+        })?;
+
+    // Try AX API first (silent), fall back to clipboard (may beep)
+    let text = state.provider.selected_text(pid).ok().flatten()
+        .or_else(|| accessibility::macos::read_selected_text_via_clipboard())
+        .ok_or_else(|| {
+            AppError::new("NO_SELECTION")
+                .message("No text selected or clipboard read failed")
+                .recoverable(true)
+        })?;
+
+    // Position near cursor if available, otherwise fall back to AX bounds or screen center
+    let bounds = cursor_position_bounds()
+        .or_else(|| {
+            state
+                .provider
+                .selection_bounds(pid)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_else(|| fallback_bounds(&app_handle));
+
+    let request = SuggestionRequest {
+        pid,
+        selected_text: text,
+        app_name: String::new(),
+        selection_bounds: bounds,
+    };
+
+    let response = compute_suggestions(&request, screen_size(&app_handle));
+
+    let _ = show_suggestion_window(&app_handle, &response, &suggestion_state);
+
+    Ok(response)
+}
+
+/// IPC command — popup calls this on mount to get stored suggestion data.
+/// Returns None if no data yet (popup retries up to 15× at 100ms intervals).
+#[tauri::command]
+pub fn get_suggestion_data(
+    state: tauri::State<'_, SuggestionState>,
+) -> Result<Option<SuggestionResponse>, String> {
+    Ok(state.take())
 }
 
 /// Called when user clicks a suggestion chip.
@@ -183,7 +290,10 @@ pub fn execute_suggestion(
 
 // ── Popup window management ─────────────────────────────────────
 
-fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse) -> Result<(), String> {
+fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse, state: &SuggestionState) -> Result<(), String> {
+    // Store data for popup to fetch on mount (avoids race condition with event)
+    state.set(response.clone());
+
     let window = if let Some(w) = app_handle.get_webview_window(SUGGESTION_POPUP_LABEL) {
         w
     } else {
@@ -210,11 +320,12 @@ fn show_suggestion_window(app_handle: &AppHandle, response: &SuggestionResponse)
     let _ = window.show();
     let _ = window.set_focus();
 
-    // Send suggestion data to the popup via event
+    // Send suggestion data + selected text to the popup via event
     let _ = app_handle.emit(
         "pointer://suggestion-show",
         &serde_json::json!({
             "suggestions": response.suggestions,
+            "selectedText": response.selected_text,
         }),
     );
 

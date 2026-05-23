@@ -2,8 +2,8 @@
 
 :root {
   color-scheme: dark;
-  --bg: transparent;
-  --surface: rgba(28, 28, 30, 0.85);
+  --bg: rgba(28, 28, 30, 0.95);
+  --surface: rgba(44, 44, 46, 0.90);
   --surface-elevated: rgba(44, 44, 46, 0.7);
   --border: rgba(255, 255, 255, 0.08);
   --border-light: rgba(255, 255, 255, 0.04);
@@ -26,6 +26,7 @@
 html, body, #root { width: 100%; height: 100%; }
 
 body {
+  pointer-events: none;
   background: var(--bg);
   font-family: -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif;
   font-size: 13px;
@@ -44,6 +45,7 @@ body {
 }
 
 #content {
+  pointer-events: auto;
   width: 100%;
   max-width: 420px;
   height: 100vh;
@@ -564,37 +566,23 @@ body {
   font-size: 11px;
 }
 
-/* ── Suggestion popup ────────────────────────────────── */
+/* ── Selection popup (Option+Space trigger) ──────────── */
 
-.suggestion-popup {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 6px;
-  padding: 10px 12px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-}
-
-.suggestion-popup::-webkit-scrollbar {
-  display: none;
-}
-
-.suggestion-popup::after {
-  content: '';
-  flex-shrink: 0;
-  width: 2px;
-}
+.selection-popup {
+  pointer-events: auto;
   background: rgba(28, 28, 30, 0.92);
   backdrop-filter: blur(40px) saturate(1.3);
   -webkit-backdrop-filter: blur(40px) saturate(1.3);
   border: 0.5px solid var(--border);
-  border-radius: 16px;
+  border-radius: 14px;
   box-shadow: 0 0 0 0.5px rgba(255,255,255,0.05), 0 8px 32px rgba(0,0,0,0.4);
   animation: suggestion-popup-enter 0.18s ease-out forwards;
   width: 100%;
   min-width: 200px;
   max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
 }
 
 @keyframes suggestion-popup-enter {
@@ -606,6 +594,79 @@ body {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+.selection-popup__text {
+  padding: 10px 12px 6px;
+  border-bottom: 0.5px solid var(--border);
+}
+
+.selection-popup__text-label {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.selection-popup__text-body {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.45;
+  max-height: 72px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-line-clamp: 4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+}
+
+.selection-popup__chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.selection-popup__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.selection-popup__chips::after {
+  content: '';
+  flex-shrink: 0;
+  width: 2px;
+}
+
+.selection-popup__footer {
+  padding: 0 12px 8px;
+}
+
+.selection-popup__ask-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border: 0.5px solid rgba(0, 122, 255, 0.2);
+  cursor: pointer;
+  transition: all 0.12s;
+  justify-content: center;
+}
+
+.selection-popup__ask-btn:hover {
+  background: rgba(0, 122, 255, 0.2);
+  border-color: rgba(0, 122, 255, 0.35);
 }
 
 .suggestion-chip {
@@ -1058,6 +1119,7 @@ html, body { margin: 0; padding: 0; overflow: hidden; }
 #root { display: flex; align-items: center; justify-content: center; padding: 0; }
 
 .floating-bot {
+  pointer-events: auto;
   width: 36px;
   height: 36px;
   border-radius: 50%;
@@ -1093,6 +1155,7 @@ html, body { margin: 0; padding: 0; overflow: hidden; }
 
 /* ── Setup Wizard ─────────────────────────────────── */
 .setup-wizard {
+  pointer-events: auto;
   width: 100%;
   height: 100vh;
   display: flex;

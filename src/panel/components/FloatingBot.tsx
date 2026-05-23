@@ -35,9 +35,8 @@ export function FloatingBot() {
 
   const handleContext = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
-    // Right-click: hide bot
-    win.hide().catch(() => {});
-  }, [win]);
+    invoke("focus_main_panel").catch(() => {});
+  }, []);
 
   return (
     <div
