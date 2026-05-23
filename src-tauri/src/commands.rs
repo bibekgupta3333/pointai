@@ -16,13 +16,11 @@ use crate::session::{
 use crate::settings::AppSettings;
 use crate::storage::StorageLayout;
 
-/// ── Legacy commands (drawer.html fallback) ───────────────────────────
+// ── Legacy commands ──────────────────────────────────────────────
 
 #[tauri::command]
 pub fn check_mtime(path: String) -> u64 {
-    if !is_pointer_owned_path(&path) {
-        return 0;
-    }
+    if !is_pointer_owned_path(&path) { return 0; }
     std::fs::metadata(&path)
         .and_then(|metadata| metadata.modified())
         .ok()
@@ -33,18 +31,14 @@ pub fn check_mtime(path: String) -> u64 {
 
 #[tauri::command]
 pub fn read_file(path: String) -> String {
-    if !is_pointer_owned_path(&path) {
-        return String::new();
-    }
+    if !is_pointer_owned_path(&path) { return String::new(); }
     std::fs::read_to_string(&path).unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn get_home_dir() -> String {
-    home_dir()
-}
+pub fn get_home_dir() -> String { home_dir() }
 
-/// ── App init ─────────────────────────────────────────────────────────
+// ── App init ─────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,17 +53,13 @@ pub struct AppInit {
 #[tauri::command]
 pub fn initialize_app() -> Result<AppInit, AppError> {
     let storage = StorageLayout::new();
-
     storage.ensure_dirs().map_err(|e| {
         AppError::new(codes::STORAGE_SETUP_FAILED)
             .message("Could not create Pointer storage directories")
-            .recoverable(true)
-            .debug(format!("{:?}", e))
+            .recoverable(true).debug(format!("{:?}", e))
     })?;
-
     let settings = AppSettings::load(&storage)?;
     let providers = provider::detect_providers();
-
     Ok(AppInit {
         version: env!("CARGO_PKG_VERSION").to_string(),
         storage_dir: storage.root().to_string_lossy().to_string(),
@@ -84,7 +74,7 @@ pub fn redact_text(text: String, patterns: Vec<String>) -> String {
     security::redact_sensitive(&text, &patterns)
 }
 
-/// ── Session commands ────────────────────────────────────────────────
+// ── Session commands ─────────────────────────────────────────────
 
 #[tauri::command]
 pub fn start_session(
@@ -96,7 +86,6 @@ pub fn start_session(
     let now = now_secs();
     let id = generate_id();
 
-    // Redact sensitive text from context using privacy settings
     let redacted_text = security::redact_context_text(&context.selected_text, &settings.privacy.redact_patterns);
     let mut context = context;
     context.selected_text = redacted_text;
@@ -104,10 +93,9 @@ pub fn start_session(
     let mut messages = Vec::new();
     if let Some(ref p) = prompt {
         if !p.is_empty() {
-            let redacted_prompt = security::redact_context_text(p, &settings.privacy.redact_patterns);
             messages.push(Message {
-                role: MessageRole::User,
-                content: redacted_prompt,
+                role: self::MessageRole::User,
+                content: security::redact_context_text(p, &settings.privacy.redact_patterns),
                 timestamp: now,
             });
         }
@@ -117,13 +105,12 @@ pub fn start_session(
         id,
         mode: context.mode.clone(),
         provider: settings.active_provider,
-        status: SessionStatus::Active,
+        status: self::SessionStatus::Active,
         context,
         messages,
         created_at: now,
         updated_at: now,
     };
-
     session::save_session(&storage, &session)?;
     Ok(to_summary(&session))
 }
@@ -146,7 +133,7 @@ pub fn clear_history(scope: String) -> Result<(), AppError> {
     session::clear_history(&storage, &scope)
 }
 
-/// ── Context capture commands ─────────────────────────────────────────
+// ── Context capture commands ─────────────────────────────────────
 
 use crate::context::get_mouse_position;
 
@@ -157,11 +144,9 @@ pub fn capture_context(mode: String) -> Result<CapturedContext, AppError> {
         "text" => CaptureMode::Text,
         "region" => CaptureMode::Region,
         "clipboard" => CaptureMode::Clipboard,
-        _ => {
-            return Err(AppError::new("INVALID_CAPTURE_MODE")
-                .message("Mode must be one of: text, region, clipboard")
-                .recoverable(true))
-        }
+        _ => return Err(AppError::new("INVALID_CAPTURE_MODE")
+            .message("Mode must be one of: text, region, clipboard")
+            .recoverable(true)),
     };
     context::capture_context(&storage, capture_mode)
 }
@@ -177,7 +162,7 @@ pub fn get_cursor_position_cmd() -> Result<(f64, f64), AppError> {
     Ok(get_mouse_position())
 }
 
-/// ── Diagnostics ──────────────────────────────────────────────────────
+// ── Diagnostics ──────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,26 +184,21 @@ pub fn get_diagnostics(
 ) -> Result<Diagnostics, AppError> {
     let storage = StorageLayout::new();
     let settings = AppSettings::load(&storage)?;
-
     let last_session = session::load_last_session(&storage).ok();
-    let last_session_id = last_session.as_ref().map(|s| s.id.clone());
-    let last_session_status = last_session.as_ref().map(|s| format!("{:?}", s.status));
-    let last_session_message_count = last_session.as_ref().map(|s| s.messages.len());
-
     Ok(Diagnostics {
         version: env!("CARGO_PKG_VERSION").to_string(),
         storage_root: storage.root().to_string_lossy().to_string(),
         available_providers: provider::detect_providers(),
         active_provider: settings.active_provider.clone(),
-        last_session_id,
-        last_session_status,
-        last_session_message_count,
+        last_session_id: last_session.as_ref().map(|s| s.id.clone()),
+        last_session_status: last_session.as_ref().map(|s| format!("{:?}", s.status)),
+        last_session_message_count: last_session.as_ref().map(|s| s.messages.len()),
         active_request_session: state.active_session_id(),
         app_settings: settings,
     })
 }
 
-/// ── Provider commands ────────────────────────────────────────────────
+// ── Provider commands ────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_provider_status() -> Vec<provider::ProviderInfo> {
@@ -250,29 +230,27 @@ pub async fn send_message(
 ) -> Result<String, AppError> {
     let storage = StorageLayout::new();
 
-    // Load session and append user message
     let mut session = session::load_session(&storage, &session_id)?;
-
     let now = now_secs();
     session.messages.push(Message {
-        role: MessageRole::User,
+        role: self::MessageRole::User,
         content: message.clone(),
         timestamp: now,
     });
     session.updated_at = now;
     session::save_session(&storage, &session)?;
 
-    // Determine and validate the provider
     let provider_id = session.provider.clone();
 
+    // Validate provider
     let providers = provider::detect_providers();
     let info = providers.iter().find(|p| p.id == provider_id);
     match info {
         Some(p) if p.available => {}
         _ => {
             return Err(AppError::new(codes::PROVIDER_NOT_FOUND)
-                .message(format!("Provider '{}' is not available", provider_id))
-                .suggest(vec!["Install the provider CLI", "Switch to a different provider"])
+                .message(format!("Provider '{}' is not available — check API key", provider_id))
+                .suggest(vec!["Install the provider CLI", "Set an API key", "Switch to a different provider"])
                 .recoverable(true));
         }
     }
@@ -283,37 +261,53 @@ pub async fn send_message(
             .recoverable(true)
     })?;
 
-    // Build prompt and spawn process
     let prompt = crate::prompt::build_prompt(&session);
-    let mut cmd = adapter.build_command(&prompt);
+    let settings = AppSettings::load(&storage)?;
+    let model = provider::resolve_model(&provider_id, &settings.provider_models);
 
-    // Validate command against allowlist before spawning
-    let cmd_str = cmd.get_program().to_string_lossy().to_string();
-    if !crate::security::is_allowed_command(&cmd_str) {
-        return Err(AppError::new("COMMAND_NOT_ALLOWED")
-            .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
-            .recoverable(true));
-    }
-
-    let child = cmd.spawn().map_err(|e| {
-        AppError::new(codes::PROVIDER_SPAWN_FAILED)
-            .message(format!("Failed to start {}", provider_id))
-            .debug(e.to_string())
-            .recoverable(true)
-    })?;
-
-    // Register the active request
     let cancel_flag = Arc::new(AtomicBool::new(false));
     state.set_active(session_id.clone(), cancel_flag.clone());
 
-    let result = provider::run_provider_with_events(
-        child,
-        cancel_flag,
-        None,
-        app_handle.clone(),
-        session_id.clone(),
-        &provider_id,
-    );
+    let result = match adapter.kind() {
+        provider::ProviderKind::Cli => {
+            let mut cmd = adapter.build_command(&prompt);
+            let cmd_str = cmd.get_program().to_string_lossy().to_string();
+            if !security::is_allowed_command(&cmd_str) {
+                return Err(AppError::new("COMMAND_NOT_ALLOWED")
+                    .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
+                    .recoverable(true));
+            }
+            let child = cmd.spawn().map_err(|e| {
+                AppError::new(codes::PROVIDER_SPAWN_FAILED)
+                    .message(format!("Failed to start {}", provider_id))
+                    .debug(e.to_string()).recoverable(true)
+            })?;
+            provider::run_provider_with_events(
+                child, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
+            )
+        }
+        provider::ProviderKind::HttpApi => {
+            let creds = provider::credentials::CredentialsStore::new();
+            let api_key = creds.get(&provider_id).ok_or_else(|| {
+                AppError::new("CREDENTIAL_NOT_SET")
+                    .message(format!("No API key configured for {}", provider_id))
+                    .suggest(vec![
+                        "Set an API key in Pointer settings",
+                        &format!("Set the {} environment variable", match provider_id.as_str() {
+                            "chatgpt" => "OPENAI_API_KEY",
+                            "claude" => "ANTHROPIC_API_KEY",
+                            "gemini" => "GEMINI_API_KEY",
+                            _ => "API_KEY",
+                        }),
+                    ])
+                    .recoverable(true)
+            })?;
+            let request = adapter.build_chat_request(&prompt, &model, &api_key);
+            provider::run_api_provider_with_events(
+                request, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
+            )
+        }
+    };
 
     state.clear_active();
 
@@ -321,9 +315,9 @@ pub async fn send_message(
         Ok(response) => {
             let trimmed = response.trim().to_string();
             let now = now_secs();
-            session.status = SessionStatus::Complete;
+            session.status = self::SessionStatus::Complete;
             session.messages.push(Message {
-                role: MessageRole::Assistant,
+                role: self::MessageRole::Assistant,
                 content: trimmed.clone(),
                 timestamp: now,
             });
@@ -341,6 +335,104 @@ pub async fn send_message(
     }
 }
 
+// ── Credential commands ─────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_credential_status(provider_id: String) -> provider::CredentialStatus {
+    let creds = provider::credentials::CredentialsStore::new();
+    creds.status(&provider_id)
+}
+
+#[tauri::command]
+pub fn set_credential(provider_id: String, key: String) -> Result<(), AppError> {
+    let creds = provider::credentials::CredentialsStore::new();
+    creds.set(&provider_id, &key).map_err(|e| {
+        AppError::new("CREDENTIAL_SAVE_FAILED")
+            .message("Failed to save API key")
+            .debug(e)
+            .recoverable(true)
+    })
+}
+
+#[tauri::command]
+pub fn delete_credential(provider_id: String) -> Result<(), AppError> {
+    let creds = provider::credentials::CredentialsStore::new();
+    creds.delete(&provider_id).map_err(|e| {
+        AppError::new("CREDENTIAL_DELETE_FAILED")
+            .message("Failed to delete API key")
+            .debug(e)
+            .recoverable(true)
+    })
+}
+
+#[tauri::command]
+pub fn get_masked_credential(provider_id: String) -> Option<String> {
+    let creds = provider::credentials::CredentialsStore::new();
+    creds.masked_key(&provider_id)
+}
+
+// ── Model commands ──────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_provider_models(provider_id: String) -> Result<Vec<provider::ModelInfo>, AppError> {
+    let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
+        AppError::new(codes::UNSUPPORTED_PROVIDER)
+            .message(format!("Unknown provider: {}", provider_id))
+            .recoverable(true)
+    })?;
+    Ok(adapter.available_models().to_vec())
+}
+
+#[tauri::command]
+pub fn set_model(provider_id: String, model_id: String) -> Result<(), AppError> {
+    let storage = StorageLayout::new();
+    let mut settings = AppSettings::load(&storage)?;
+    settings.provider_models.insert(provider_id, model_id);
+    settings.save(&storage)
+}
+
+#[tauri::command]
+pub fn ping_provider(provider_id: String) -> Result<bool, AppError> {
+    let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
+        AppError::new(codes::UNSUPPORTED_PROVIDER)
+            .message(format!("Unknown provider: {}", provider_id))
+            .recoverable(true)
+    })?;
+
+    if adapter.kind() == provider::ProviderKind::Cli {
+        // CLI providers: check binary exists
+        Ok(provider::detect_providers()
+            .iter()
+            .find(|p| p.id == provider_id)
+            .map(|p| p.available)
+            .unwrap_or(false))
+    } else {
+        // HTTP providers: make a lightweight API call
+        let creds = provider::credentials::CredentialsStore::new();
+        let api_key = match creds.get(&provider_id) {
+            Some(k) => k,
+            None => return Ok(false),
+        };
+        let request = adapter.build_chat_request("ping", adapter.default_model(), &api_key);
+
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|e| AppError::new("HTTP_CLIENT_ERROR").debug(e.to_string()))?;
+
+        let mut req = client.post(&request.url);
+        for (name, value) in &request.headers {
+            req = req.header(name.as_str(), value.as_str());
+        }
+        req = req.body(serde_json::to_string(&request.body).unwrap_or_default());
+
+        let response = req.send();
+        Ok(response.is_ok() && response.unwrap().status().is_success())
+    }
+}
+
+// ── Tests ────────────────────────────────────────────────────────
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,13 +447,18 @@ mod tests {
 
     #[test]
     fn test_send_message_requires_known_provider() {
-        let info = provider::get_adapter("opencode");
-        assert!(info.is_some(), "opencode adapter should exist");
+        for id in &["opencode", "codex", "chatgpt", "claude", "gemini"] {
+            assert!(provider::get_adapter(id).is_some(), "{} adapter should exist", id);
+        }
+        assert!(provider::get_adapter("nonexistent").is_none());
+    }
 
-        let info = provider::get_adapter("codex");
-        assert!(info.is_some(), "codex adapter should exist");
-
-        let info = provider::get_adapter("nonexistent");
-        assert!(info.is_none(), "unknown provider should return None");
+    #[test]
+    fn test_provider_kind_matches() {
+        let adapters = vec![("opencode", provider::ProviderKind::Cli)];
+        for (id, expected_kind) in adapters {
+            let adapter = provider::get_adapter(id).unwrap();
+            assert_eq!(adapter.kind(), expected_kind, "{} should be {:?}", id, expected_kind);
+        }
     }
 }

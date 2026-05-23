@@ -12,17 +12,18 @@ mod settings;
 mod storage;
 mod window;
 
-use commands::{
-    cancel_provider, capture_context, capture_region, check_mtime, clear_history,
-    get_cursor_position_cmd, get_diagnostics, get_home_dir, get_provider_status, initialize_app,
-    list_sessions, read_file, redact_text, replay_last_session, send_message, set_provider,
-    start_session,
-};
-
 use accessibility::commands::{
     check_accessibility_trusted, get_frontmost_pid, get_selected_text_cmd,
     get_selection_bounds_cmd, replace_selected_text_cmd, start_accessibility_monitoring,
     stop_accessibility_monitoring,
+};
+
+use commands::{
+    cancel_provider, capture_context, capture_region, check_mtime, clear_history,
+    delete_credential, get_credential_status, get_cursor_position_cmd, get_diagnostics,
+    get_home_dir, get_masked_credential, get_provider_models, get_provider_status,
+    initialize_app, list_sessions, ping_provider, read_file, redact_text, replay_last_session,
+    send_message, set_credential, set_model, set_provider, start_session,
 };
 
 use window::{
@@ -45,41 +46,27 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             // Legacy
-            check_mtime,
-            read_file,
-            get_home_dir,
+            check_mtime, read_file, get_home_dir,
             // App init
-            initialize_app,
-            redact_text,
+            initialize_app, redact_text,
             // Session
-            start_session,
-            replay_last_session,
-            list_sessions,
-            clear_history,
+            start_session, replay_last_session, list_sessions, clear_history,
             // Context
-            capture_context,
-            capture_region,
-            get_cursor_position_cmd,
+            capture_context, capture_region, get_cursor_position_cmd,
             // Diagnostics
             get_diagnostics,
             // Provider
-            get_provider_status,
-            set_provider,
-            send_message,
-            cancel_provider,
+            get_provider_status, set_provider, send_message, cancel_provider,
+            // Credentials
+            get_credential_status, set_credential, delete_credential, get_masked_credential,
+            // Models
+            get_provider_models, set_model, ping_provider,
             // Window
-            set_window_position,
-            toggle_mini,
-            get_screen_size_cmd,
-            get_window_position,
+            set_window_position, toggle_mini, get_screen_size_cmd, get_window_position,
             // Accessibility
-            get_frontmost_pid,
-            get_selected_text_cmd,
-            get_selection_bounds_cmd,
-            replace_selected_text_cmd,
-            check_accessibility_trusted,
-            start_accessibility_monitoring,
-            stop_accessibility_monitoring,
+            get_frontmost_pid, get_selected_text_cmd, get_selection_bounds_cmd,
+            replace_selected_text_cmd, check_accessibility_trusted,
+            start_accessibility_monitoring, stop_accessibility_monitoring,
         ])
         .run(tauri::generate_context!())
         .expect("error while running pointer panel");

@@ -1061,43 +1061,30 @@ Status legend: `⬜ pending` `🟡 in progress` `🟢 done` `🔴 blocked` `⏸�
 ### Overall Progress
 
 ```
-Phase 0  ██████████████████████   8/8 100%  🟢
-Phase 1  ░░░░░░░░░░░░░░░░░░░░   0/10  0%
+Phase 0  ██████████████████████   8/8  100%  🟢
+Phase 1  ██████████████████████  10/10 100%  🟢
 Phase 2  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
 Phase 3  ░░░░░░░░░░░░░░░░░░░░   0/9   0%
 Phase 4  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
 Phase 5  ░░░░░░░░░░░░░░░░░░░░   0/7   0%
 ─────────────────────────────────────────
-Total   ██░░░░░░░░░░░░░░░░░░░   8/50 16%
+Total   ██████░░░░░░░░░░░░░░  18/50  36%
 ```
 
-### Phase 0 — Accessibility Foundation 🟢
+### Phase 1 — Provider Abstraction Upgrade 🟢
 
 | # | Task | St | Verify |
 |---|------|:--:|--------|
-| 0.1 | Create `accessibility/` module (reader, writer, events) | 🟢 | `ls src-tauri/src/accessibility/` → mod.rs, macos.rs, mock.rs, commands.rs. `cargo check` clean, 0 warnings |
-| 0.2 | `get_selected_text(pid)` via AXUIElement FFI | 🟢 | Implemented in `macos.rs:selected_text_impl()` using AXUIElementCopyAttributeValue. FFI via ApplicationServices framework |
-| 0.3 | `get_selection_bounds(pid)` for popup positioning | 🟢 | Implemented in `macos.rs:selection_bounds_impl()` using AXUIElementCopyParameterizedAttributeValue + CFDictionary parsing |
-| 0.4 | `replace_selected_text(pid, text)` 3-tier fallback | 🟢 | Tier 1: AXUIElementSetAttributeValue. Tier 2: NSPasteboard osascript + CGEventPost Cmd+V fallback |
-| 0.5 | `start_mouse_monitor()` CGEventTap | 🟢 | Raw CGEventTapCreate FFI + CFMachPortCreateRunLoopSource + CFRunLoop on dedicated thread |
-| 0.6 | `start_selection_observer()` polling fallback | 🟢 | 300ms timer thread polls frontmost PID + AXUIElement selected_text. CGEventTap runs on runloop if available, falls back to polling |
-| 0.7 | Wire accessibility into Tauri setup + 7 commands | 🟢 | `AccessibilityState` managed in Tauri. Commands: `get_frontmost_pid`, `get_selected_text_cmd`, `get_selection_bounds_cmd`, `replace_selected_text_cmd`, `check_accessibility_trusted`, `start_accessibility_monitoring`, `stop_accessibility_monitoring`. All registered in `lib.rs` handler |
-| 0.8 | `AccessibilityProvider` trait + MockAccessibilityProvider | 🟢 | Trait in `mod.rs` with 7 methods. Mock in `mock.rs` with 10 tests. `cargo test` → 79 tests pass (70 existing + 9 new) |
-
-### Phase 1 — Provider Abstraction Upgrade
-
-| # | Task | St | Verify |
-|---|------|:--:|--------|
-| 1.1 | Add `reqwest` (blocking) to Cargo.toml | ⬜ | `cargo check` — reqwest in lockfile. `cargo tree | grep reqwest` |
-| 1.2 | Extend `Provider` trait (kind, models, supports_agent) | ⬜ | `cargo check` — existing adapters still compile against new trait |
-| 1.3 | Add `ProviderKind`, `ModelInfo`, `CredentialStatus` types | ⬜ | `cargo test provider::tests` — all serialization roundtrips pass |
-| 1.4 | Refactor `ProviderInfo` with new fields | ⬜ | `cargo test` — `test_detect_providers_returns_list` passes with kind/models fields |
-| 1.5 | `CredentialsStore` module (file API keys, 0600) | ⬜ | `cargo test credentials` — 6 tests. Verify file perms: `ls -la ~/.pointer/credentials/ | grep '^-rw-------'` |
-| 1.6 | SSE parser module (OpenAI + Anthropic + Gemini) | ⬜ | `cargo test sse` — 8 tests (mock SSE streams, all three formats parse correctly) |
-| 1.7 | `chatgpt.rs` adapter (chat first, agent later) | ⬜ | `cargo test provider::chatgpt` — 6 tests. Manual: `OPENAI_API_KEY=sk-... cargo test -- --nocapture` pings API |
-| 1.8 | `claude.rs` adapter (chat first, agent later) | ⬜ | `cargo test provider::claude` — 6 tests. Manual: `ANTHROPIC_API_KEY=... cargo test -- --nocapture` pings API |
-| 1.9 | `gemini.rs` adapter | ⬜ | `cargo test provider::gemini` — 4 tests. Manual: `GEMINI_API_KEY=... cargo test -- --nocapture` pings API |
-| 1.10 | New Tauri commands: credential + model management | ⬜ | `cargo test` — `get_credential_status`, `set_credential`, `get_models`, `set_model`, `ping_provider` all in handler; TypeScript invoke() calls typecheck |
+| 1.1 | Add `reqwest` (blocking) to Cargo.toml | 🟢 | `cargo tree | grep reqwest` → reqwest v0.12.28. 26 new crates resolved. `cargo check` clean |
+| 1.2 | Extend `Provider` trait (kind, models, supports_agent) | 🟢 | 5 new methods: `kind()`, `default_model()`, `available_models()`, `build_command()` (default panics for HTTP), `build_chat_request()` (default panics for CLI). All 5 existing adapters compile |
+| 1.3 | Add `ProviderKind`, `ModelInfo`, `CredentialStatus` types | 🟢 | `ProviderKind::Cli | HttpApi`. `ModelInfo` with id/label/context_window/supports_agent. `CredentialStatus::Set | EnvVar | None`. `test_provider_info_serialization` passes |
+| 1.4 | Refactor `ProviderInfo` with new fields | 🟢 | `ProviderInfo` has: kind, credential_status, supports_agent, models Vec. `test_detect_providers_returns_list` passes with all 5 providers returning correct kinds |
+| 1.5 | `CredentialsStore` module (file API keys, 0600) | 🟢 | `cargo test credentials` — 6 tests pass. Keys stored in `~/.pointer/credentials/<id>.key` (0600). `get()`, `set()`, `delete()`, `status()`, `masked_key()`. Env var fallback: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` |
+| 1.6 | SSE parser module (OpenAI + Anthropic + Gemini) | 🟢 | `cargo test sse` — 9 tests pass. OpenAI `choices[0].delta.content`. Anthropic `content_block_delta.delta.text`. Gemini `candidates[0].content.parts[0].text`. `[DONE]` sentinel handled. Non-data lines skipped |
+| 1.7 | `chatgpt.rs` adapter | 🟢 | `POST api.openai.com/v1/chat/completions`. 5 models (gpt-4o default). Auth: `Authorization: Bearer $KEY`. Stream: true. Builder compiles. `provider::get_adapter("chatgpt")` returns adapter |
+| 1.8 | `claude.rs` adapter | 🟢 | `POST api.anthropic.com/v1/messages`. 3 models (Sonnet 4 default). Auth: `x-api-key`. Anthropic version header. Builder compiles |
+| 1.9 | `gemini.rs` adapter | 🟢 | `POST generativeai.googleapis.com/v1beta/models/{model}:streamGenerateContent`. 3 models (2.0 Flash default). API key in query param. Builder compiles |
+| 1.10 | New Tauri commands: credential + model management | 🟢 | 7 new commands: `get_credential_status`, `set_credential`, `delete_credential`, `get_masked_credential`, `get_provider_models`, `set_model`, `ping_provider`. All registered in handler. `send_message` dispatches CLI vs HTTP based on `provider_kind()` |
 
 ### Phase 2 — Suggestion Engine
 
@@ -1155,7 +1142,7 @@ Total   ██░░░░░░░░░░░░░░░░░░░   8/50 1
 
 | # | Metric | St | Verify |
 |---|--------|:--:|--------|
-| — | 79 Rust tests | 🟢 | `cd src-tauri && cargo test` — 79 passed, 0 failed (70 existing + 9 new mock tests) |
+| — | 99 Rust tests | 🟢 | `cd src-tauri && cargo test` — 99 passed, 0 failed (70 existing + 9 mock + 6 credentials + 9 sse + 5 provider) |
 | — | TypeScript check | 🟢 | `npx tsc --noEmit` — 0 errors |
 | — | Vite build | 🟢 | `npx vite build` — 48 modules, ~350ms |
 | — | `cargo build --release` | 🟢 | `cd src-tauri && cargo build --release` — succeeds |

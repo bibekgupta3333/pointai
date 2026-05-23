@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, codes};
@@ -13,6 +15,8 @@ pub struct AppSettings {
     pub window_x: Option<f64>,
     pub window_y: Option<f64>,
     pub mini_mode: bool,
+    #[serde(default)]
+    pub provider_models: HashMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -25,6 +29,7 @@ impl Default for AppSettings {
             window_x: None,
             window_y: None,
             mini_mode: false,
+            provider_models: HashMap::new(),
         }
     }
 }
