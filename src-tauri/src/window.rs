@@ -14,6 +14,8 @@ const MINI_WIDTH: f64 = 180.0;
 const MINI_HEIGHT: f64 = 48.0;
 
 const WINDOW_LABEL: &str = "main";
+const BOT_LABEL: &str = "bot";
+const BOT_SIZE: f64 = 44.0;
 
 /// ── Launch-time args (kept for backward compat with Node agent) ──────
 
@@ -166,6 +168,71 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
     });
 
     Ok(())
+}
+
+/// ── Floating bot window ──────────────────────────────────────────────
+
+pub fn create_bot_window(app: &App) -> tauri::Result<()> {
+    let storage = crate::storage::StorageLayout::new();
+    let settings = AppSettings::load(&storage).unwrap_or_default();
+
+    let (bx, by) = match (settings.bot_x, settings.bot_y) {
+        (Some(x), Some(y)) => (x, y),
+        _ => {
+            let sw = app.primary_monitor().ok().flatten()
+                .map(|m| m.size().width as f64).unwrap_or(1440.0);
+            let sh = app.primary_monitor().ok().flatten()
+                .map(|m| m.size().height as f64).unwrap_or(900.0);
+            (sw - BOT_SIZE - 24.0, (sh - BOT_SIZE) / 2.0)
+        }
+    };
+
+    let window = WebviewWindowBuilder::new(app, BOT_LABEL, WebviewUrl::App("index.html?mode=bot".into()))
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(false)
+        .inner_size(BOT_SIZE, BOT_SIZE)
+        .position(bx, by)
+        .build()?;
+
+    let label = BOT_LABEL.to_string();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Moved(pos) = event {
+            let storage = crate::storage::StorageLayout::new();
+            if let Ok(mut s) = AppSettings::load(&storage) {
+                s.bot_x = Some(pos.x as f64);
+                s.bot_y = Some(pos.y as f64);
+                let _ = s.save(&storage);
+            }
+        }
+    });
+
+    Ok(())
+}
+
+/// Toggle bot window visibility.
+#[tauri::command]
+pub fn toggle_bot(app_handle: AppHandle) -> Result<(), String> {
+    if let Some(window) = app_handle.get_webview_window(BOT_LABEL) {
+        let _ = window.hide();
+        Ok(())
+    } else {
+        Err("Bot window not found".into())
+    }
+}
+
+/// Show and focus the main panel.
+#[tauri::command]
+pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), String> {
+    if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        Ok(())
+    } else {
+        // Create main window if it doesn't exist
+        Err("Main window not available".into())
+    }
 }
 
 /// ── Runtime commands ─────────────────────────────────────────────────

@@ -14,6 +14,8 @@ import {
   Footer,
   Composer,
 } from "./components";
+import { FloatingBot } from "./components/FloatingBot";
+import { SetupWizard } from "./components/SetupWizard";
 import { SuggestionPopup } from "./components/SuggestionPopup";
 
 function useAppState() {
@@ -110,10 +112,18 @@ export function PanelApp() {
   useAgentResult(dispatch);
 
   const params = new URLSearchParams(window.location.search);
-  const isSuggestionMode = params.get("mode") === "suggestion";
+  const windowMode = params.get("mode");
 
-  if (isSuggestionMode) {
+  if (windowMode === "suggestion") {
     return <SuggestionPopup />;
+  }
+
+  if (windowMode === "bot") {
+    return <FloatingBot />;
+  }
+
+  if (windowMode === "setup") {
+    return <SetupWizard />;
   }
 
   const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";

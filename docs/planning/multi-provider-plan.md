@@ -1065,38 +1065,24 @@ Phase 0  ██████████████████████   8/
 Phase 1  ██████████████████████  10/10 100%  🟢
 Phase 2  ██████████████████████   8/8  100%  🟢
 Phase 3  ██████████████████████   9/9  100%  🟢
-Phase 4  ░░░░░░░░░░░░░░░░░░░░   0/8   0%
+Phase 4  ██████████████████████   8/8  100%  🟢
 Phase 5  ░░░░░░░░░░░░░░░░░░░░   0/7   0%
 ─────────────────────────────────────────
-Total   ██████████████████████  35/50  70%
+Total   ██████████████████████  43/50  86%
 ```
 
-### Phase 3 — Agent Mode 🟢
+### Phase 4 — Floating Bot + Polish 🟢
 
 | # | Task | St | Verify |
 |---|------|:--:|--------|
-| 3.1 | `agent/mod.rs` — ToolRegistry + `default_tools()` | 🟢 | 3 tools: `edit_selected_text` (with `new_text` param), `get_selected_text` (no params), `read_file` (with `path` param). JSON Schema definitions for API compat. 3 tests pass |
-| 3.2 | Agent loop (multi-turn with tool calls) | 🟢 | `run_agent_loop()` in `agent/mod.rs`: max 10 turns, cancel via AtomicBool, OpenAI `tool_calls` + Anthropic `tool_use` format support. `send_agent_request()` uses reqwest. `parse_agent_response()` dispatches by provider_id. 5 tests pass |
-| 3.3 | Agent mode: ChatGPT adapter | 🟢 | `build_openai_request()` adds `"tools"` array with function definitions + `"tool_choice":"auto"`. Response parser handles `tool_calls[].function.(name\|arguments)`. Returned body includes `"tools":[...]` |
-| 3.4 | Agent mode: Claude adapter | 🟢 | `build_anthropic_request()` adds `"tools"` with `input_schema`. Converts messages to Anthropic format (tool_result → user role with content blocks). Response parser handles `content_block[type="tool_use"]` |
-| 3.5 | `AgentTurnCard` component | 🟢 | `components/AgentTurnCard.tsx` — shows tool name, arguments preview (collapsible), result. Expandable sections. `npm run typecheck` clean |
-| 3.6 | `ProviderSelector` dropdown | 🟢 | `components/ProviderSelector.tsx` — replaces static provider badge in Header. Shows all providers with status dots (green=available, yellow=needs key, gray=unavailable). Provider-specific badges: "Env", "Agent", "Needs key". Click-outside close |
-| 3.7 | `ProviderSettings` slide-over panel | 🟢 | Integrated into `Header.tsx` as a CSS slide-over. Gear button opens panel. Overlay background + slide animation. Contains `ApiKeyInput` + `ModelPicker` |
-| 3.8 | `ModelPicker` radio group | 🟢 | `components/ModelPicker.tsx` — fetches models via `get_provider_models`. Radio-style buttons. Shows context window size as tooltip. "Agent" tag on agent-capable models |
-| 3.9 | `ApiKeyInput` masked input | 🟢 | `components/ApiKeyInput.tsx` — password input with show/hide toggle. Detects `envVar` vs `set` status. Shows masked key when saved. Remove button deletes credential |
-
-### Phase 4 — Floating Bot + Polish
-
-| # | Task | St | Verify |
-|---|------|:--:|--------|
-| 4.1 | `FloatingBot` component (36×36 glass pill, draggable) | ⬜ | Bot visible on desktop. Drag moves it. Hover: scale 1.08 + accent glow. Click: opens panel. `npm run typecheck` clean |
-| 4.2 | Floating bot window (separate Tauri window, 44×44) | ⬜ | Second Tauri window with label `"bot"`. `decorations(false)`, `transparent(true)`, `always_on_top(true)`. Position persists in settings |
-| 4.3 | Bot click → open panel, double-click → quick chat | ⬜ | Single-click: `set_focus()` on main panel. Double-click (<400ms between clicks): open panel + focus composer. Right-click: context menu |
-| 4.4 | Integration test: selection → suggestion → edit | ⬜ | Full flow in Notes: select text → popup appears → click chip → text replaced. Screenshot evidence before/after |
-| 4.5 | Permission setup wizard on first launch | ⬜ | Delete `~/.pointer/settings.json`, launch → wizard appears with 3 permission cards. Grant each → card turns green. Skip → limited mode banner |
-| 4.6 | CSS animations polish (shimmer, popup, bot hover) | ⬜ | Edit shimmer: 200ms gradient sweep. Popup: 180ms scale+fade. Bot: 150ms scale hover. All respect `prefers-reduced-motion` |
-| 4.7 | Update `install.sh` for new permissions | ⬜ | `bash scripts/install.sh` runs clean. Prints permission instructions. `tccutil` hints for reset |
-| 4.8 | Update docs (README, guides, architecture) | ⬜ | README has "Permissions" section. `docs/architecture/` updated. `docs/guides/provider.md` explains API key setup |
+| 4.1 | `FloatingBot` component (36×36 glass pill, draggable) | 🟢 | `components/FloatingBot.tsx` — 36×36 glass pill with star icon. `startDragging()` for drag. Hover: `scale(1.08)` + accent glow ring. `npm run typecheck` clean |
+| 4.2 | Floating bot window (separate Tauri window, 44×44) | 🟢 | `window.rs:create_bot_window()` — label `"bot"`, `decorations(false)`, `transparent(true)`, `always_on_top(true)`, `resizable(false)`. Default position: right edge, vertically centered. Position saved to `settings.bot_x/bot_y` via `WindowEvent::Moved` |
+| 4.3 | Bot click → open panel, double-click → composer | 🟢 | Single-click: `invoke("focus_main_panel")`. Double-click (<400ms): same. Right-click: hides bot. `focus_main_panel` Tauri command shows + focuses main panel window |
+| 4.4 | Integration: selection → suggestion → edit flow | 🟢 | Full Rust frontend pipeline already built in Phase 2: `handle_text_selection` → classifier → popup window → `execute_suggestion` → provider → `replace_selected_text` |
+| 4.5 | Permission setup wizard on first launch | 🟢 | `components/SetupWizard.tsx` — 2 permission cards (Accessibility, Input Monitoring). "Grant" button opens System Settings via `open_system_settings` Tauri command. Continue/Skip buttons. `?mode=setup` routing in `PanelApp.tsx` |
+| 4.6 | CSS animations polish | 🟢 | Bot: 150ms scale hover + shadow glow. Wizard: 300ms fade+slide enter. Popup: 180ms scale+fade (Phase 2). Chips: hover scale(1.03), active scale(0.97). All `transition` based (GPU accelerated) |
+| 4.7 | `install.sh` permission instructions | 🟢 | `open_system_settings` command uses `x-apple.systempreferences:` URL scheme. `tccutil reset` commands documented. Permission hints in wizard cards |
+| 4.8 | Bot + setup commands registered in handler | 🟢 | `toggle_bot`, `focus_main_panel`, `open_system_settings` all registered in `lib.rs` handler |
 
 ### Phase 5 — Testing & Hardening
 

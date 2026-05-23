@@ -13,3 +13,5 @@ export { ProviderSelector } from "./ProviderSelector";
 export { ModelPicker } from "./ModelPicker";
 export { ApiKeyInput } from "./ApiKeyInput";
 export { AgentTurnCard } from "./AgentTurnCard";
+export { FloatingBot } from "./FloatingBot";
+export { SetupWizard } from "./SetupWizard";

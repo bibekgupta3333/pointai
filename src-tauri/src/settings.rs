@@ -17,6 +17,12 @@ pub struct AppSettings {
     pub mini_mode: bool,
     #[serde(default)]
     pub provider_models: HashMap<String, String>,
+    #[serde(default)]
+    pub bot_x: Option<f64>,
+    #[serde(default)]
+    pub bot_y: Option<f64>,
+    #[serde(default)]
+    pub setup_completed: bool,
 }
 
 impl Default for AppSettings {
@@ -30,6 +36,9 @@ impl Default for AppSettings {
             window_y: None,
             mini_mode: false,
             provider_models: HashMap::new(),
+            bot_x: None,
+            bot_y: None,
+            setup_completed: false,
         }
     }
 }

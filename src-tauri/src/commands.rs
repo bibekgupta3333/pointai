@@ -395,6 +395,26 @@ pub fn get_masked_credential(provider_id: String) -> Option<String> {
     creds.masked_key(&provider_id)
 }
 
+// ── System commands ─────────────────────────────────────────────
+
+#[tauri::command]
+pub fn open_system_settings(pane: String) -> Result<(), AppError> {
+    let url = match pane.as_str() {
+        "accessibility" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        "security" => "x-apple.systempreferences:com.apple.preference.security",
+        _ => "x-apple.systempreferences:com.apple.preference.security",
+    };
+    std::process::Command::new("open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| {
+            AppError::new("OPEN_SETTINGS_FAILED")
+                .message("Could not open System Settings")
+                .debug(e.to_string())
+        })?;
+    Ok(())
+}
+
 // ── Model commands ──────────────────────────────────────────────
 
 #[tauri::command]
