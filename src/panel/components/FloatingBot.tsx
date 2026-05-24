@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -44,16 +45,21 @@ export function FloatingBot() {
   }, []);
 
   return (
-    <div
+    <motion.div
       ref={ref}
       className="floating-bot"
       onClick={handleClick}
       onContextMenu={handleContext}
       title="Pointer — click to open"
+      initial={{ scale: 0, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      whileHover={{ scale: 1.1 }}
+      whileTap={{ scale: 0.9 }}
+      transition={{ type: "spring", damping: 15, stiffness: 300 }}
     >
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="floating-bot__icon">
         <path d="M12 2l2 7h7l-5.5 4 2 7L12 17l-5.5 4 2-7L3 9h7z" />
       </svg>
-    </div>
+    </motion.div>
   );
 }

@@ -105,8 +105,9 @@ pub fn start_accessibility_monitoring(
 
     eprintln!("[pointer] monitoring: spawned event processor thread");
 
+    let mouse_handle = app_handle.clone();
     let running = state.running.clone();
-    let app_handle = app_handle.clone();
+    let app_handle_clone = app_handle.clone();
     std::thread::spawn(move || {
         let mut last_event = Instant::now();
         let debounce = std::time::Duration::from_millis(300);
@@ -124,7 +125,7 @@ pub fn start_accessibility_monitoring(
                                 continue;
                             }
                             last_event = now;
-                            let _ = app_handle.emit("pointer://selection-detected", &());
+                            let _ = app_handle_clone.emit("pointer://selection-detected", &());
                             eprintln!("[pointer] monitoring: emitted pointer://selection-detected");
                         }
                         AccessibilityEvent::MouseUp { x, y } => {
@@ -133,7 +134,7 @@ pub fn start_accessibility_monitoring(
                                 continue;
                             }
                             last_event = now;
-                            let _ = app_handle.emit("pointer://selection-detected", &());
+                            let _ = app_handle_clone.emit("pointer://selection-detected", &());
                         }
                         _ => {}
                     }
@@ -150,7 +151,33 @@ pub fn start_accessibility_monitoring(
         eprintln!("[pointer] monitoring: event processor exiting");
     });
 
+    // Start mouse monitor (wiggle + right-click hold)
+    let mouse_running = state.running.clone();
+    let settings = match crate::settings::AppSettings::load(&crate::storage::StorageLayout::new()) {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("[pointer] monitoring: using default trigger config");
+            crate::settings::AppSettings::default()
+        }
+    };
+    let wiggle = settings.wiggle_sensitivity;
+    let right_click = settings.right_click_delay_ms;
+    crate::accessibility::macos::start_mouse_monitor(mouse_running, mouse_handle, wiggle, right_click);
+    eprintln!("[pointer] monitoring: mouse monitor started (wiggle_sensitivity={}, right_click_delay={}ms)", wiggle, right_click);
+
+    // Start cursor position broadcasting (30Hz)
+    let cursor_running = state.running.clone();
+    let cursor_handle = app_handle.clone();
+    std::thread::spawn(move || {
+        while cursor_running.load(Ordering::SeqCst) {
+            let (x, y) = crate::context::get_mouse_position();
+            let _ = cursor_handle.emit("cursor:position", &serde_json::json!({ "x": x, "y": y }));
+            std::thread::sleep(std::time::Duration::from_millis(33)); // ~30Hz
+        }
+    });
+    eprintln!("[pointer] monitoring: cursor position broadcasting started (30Hz)");
     Ok(())
+
 }
 
 #[tauri::command]

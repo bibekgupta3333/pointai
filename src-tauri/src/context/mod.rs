@@ -1,10 +1,12 @@
 mod macos;
+pub mod clipboard;
 
 use crate::error::AppError;
 use crate::session::{CapturedContext, CaptureMode};
 use crate::storage::StorageLayout;
 
 pub use macos::get_mouse_position;
+pub use macos::capture_region_centered;
 
 pub fn capture_context(
     _storage: &StorageLayout,

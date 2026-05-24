@@ -1,8 +1,13 @@
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::accessibility;
+use crate::context;
 use crate::error::{AppError, codes};
+use crate::events;
+use crate::provider::{self, ProviderKind};
 
 use super::{compute_suggestions, SuggestionRequest, SuggestionResponse};
 
@@ -89,6 +94,14 @@ pub fn handle_text_selection(
                 .message("Could not determine frontmost app")
                 .recoverable(true)
         })?;
+
+    let self_pid = std::process::id() as i32;
+    if pid == self_pid {
+        eprintln!("[pointer] suggestion: handle_text_selection -> frontmost is self, skipping (popup is active)");
+        return Err(AppError::new("SELF_PID")
+            .message("Suggestion popup is frontmost")
+            .recoverable(true));
+    }
 
     if state.provider.is_secure_field(pid).unwrap_or(false) {
         eprintln!("[pointer] suggestion: handle_text_selection -> secure field, suppressing");
@@ -189,7 +202,7 @@ pub fn trigger_selection_via_clipboard(
 #[tauri::command]
 pub fn get_suggestion_data(
     state: tauri::State<'_, SuggestionState>,
-) -> Result<Option<SuggestionResponse>, String> {
+) -> Result<Option<SuggestionResponse>, AppError> {
     let data = state.take();
     eprintln!("[pointer] suggestion: get_suggestion_data -> present={}", data.is_some());
     Ok(data)
@@ -288,14 +301,155 @@ pub fn execute_suggestion(
 
         Ok(())
     } else {
-        eprintln!("[pointer] suggestion: execute -> opening panel with prompt");
+        eprintln!("[pointer] suggestion: execute -> opening panel with prompt, len={}", prompt.len());
+
+        let storage = crate::storage::StorageLayout::new();
+        let settings = crate::settings::AppSettings::load(&storage)?;
+        let provider_id = settings.active_provider.clone();
+        let adapter = crate::provider::get_adapter(&provider_id).ok_or_else(|| {
+            AppError::new(codes::UNSUPPORTED_PROVIDER)
+                .message(format!("Provider '{}' not available", provider_id))
+                .recoverable(true)
+        })?;
+        let model = crate::provider::resolve_model(&provider_id, &settings.provider_models);
+
+        // Start a new session with the prompt
+        let now = crate::session::now_secs();
+        let id = crate::session::generate_id();
+        let context = match context::capture_context(&storage, crate::session::CaptureMode::Text) {
+            Ok(ctx) => ctx,
+            Err(_) => crate::session::CapturedContext {
+                mode: crate::session::CaptureMode::Text,
+                active_app: String::new(),
+                bundle_id: String::new(),
+                cursor_x: 0.0,
+                cursor_y: 0.0,
+                selected_text: selected_text.clone(),
+                region_path: None,
+                source: crate::session::CaptureSource::Selection,
+                captured_at: now,
+            },
+        };
+        let session = crate::session::Session {
+            id: id.clone(),
+            mode: crate::session::CaptureMode::Text,
+            provider: provider_id.clone(),
+            status: crate::session::SessionStatus::Active,
+            context: context.clone(),
+            messages: vec![crate::session::Message {
+                role: crate::session::MessageRole::User,
+                content: prompt.clone(),
+                timestamp: now,
+            }],
+            created_at: now,
+            updated_at: now,
+        };
+        let _ = crate::session::save_session(&storage, &session);
+
+        // Focus main panel window (show it if hidden)
+        let _ = crate::window::focus_main_panel(app_handle.clone());
+
+        // Emit provider start event — frontend handles this to set up session state
         let _ = app_handle.emit(
-            crate::events::EVENT_STATE,
-            &serde_json::json!({
-                "action": "open_panel",
-                "prompt": prompt,
-            }),
+            events::EVENT_PROVIDER_START,
+            provider::StartPayload {
+                session_id: id.clone(),
+                provider: provider_id.clone(),
+            },
         );
+
+        // Run provider in background thread, emitting chunk/done/error events
+        let app_clone = app_handle.clone();
+        let prompt_clone = prompt.clone();
+        let id_clone = id.clone();
+        let provider_id_clone = provider_id.clone();
+        let adapter = crate::provider::get_adapter(&provider_id_clone)
+            .expect("adapter already validated above");
+
+        std::thread::spawn(move || {
+            let output: Result<String, AppError> = match adapter.kind() {
+                ProviderKind::Cli => {
+                    let mut cmd = adapter.build_command(&prompt_clone);
+                    match cmd.spawn() {
+                        Ok(child) => {
+                            let cancel = Arc::new(AtomicBool::new(false));
+                            let mut on_chunk = |chunk: &str| {
+                                let _ = app_clone.emit(
+                                    events::EVENT_PROVIDER_CHUNK,
+                                    provider::ChunkPayload {
+                                        session_id: id_clone.clone(),
+                                        chunk: chunk.to_string(),
+                                    },
+                                );
+                            };
+                            match provider::process::run_provider(child, cancel, Some(120), &mut on_chunk) {
+                                Ok(text) => Ok(text.trim().to_string()),
+                                Err(e) => Err(e),
+                            }
+                        }
+                        Err(e) => Err(AppError::new(codes::PROVIDER_SPAWN_FAILED)
+                            .message(e.to_string()).recoverable(true)),
+                    }
+                }
+                ProviderKind::HttpApi => {
+                    let http_fn = || -> Result<String, AppError> {
+                        let creds = provider::credentials::CredentialsStore::new();
+                        let api_key = creds.get(&provider_id_clone)
+                            .ok_or_else(|| AppError::new("CREDENTIAL_NOT_SET")
+                                .message(format!("No API key for {}", provider_id_clone))
+                                .recoverable(true))?;
+                        let request = adapter.build_chat_request(&prompt_clone, &model, &api_key);
+                        let client = reqwest::blocking::Client::builder()
+                            .timeout(Duration::from_secs(120))
+                            .build()
+                            .map_err(|e| AppError::new("HTTP_ERROR").debug(e.to_string()))?;
+                        let body_str = serde_json::to_string(&request.body)
+                            .map_err(|e| AppError::new("SERIALIZE_ERROR").debug(e.to_string()))?;
+                        let mut req = client.post(&request.url);
+                        for (name, value) in &request.headers {
+                            req = req.header(name.as_str(), value.as_str());
+                        }
+                        req = req.body(body_str);
+                        let resp = req.send()
+                            .map_err(|e| AppError::new("API_ERROR").message(e.to_string()).recoverable(true))?;
+                        if resp.status().is_success() {
+                            resp.text()
+                                .map(|body| body.trim().to_string())
+                                .map_err(|e| AppError::new("API_ERROR").message(e.to_string()).recoverable(true))
+                        } else {
+                            Err(AppError::new("API_ERROR")
+                                .message(format!("API returned {}", resp.status()))
+                                .recoverable(true))
+                        }
+                    };
+                    http_fn()
+                }
+            };
+
+            match output {
+                Ok(full_text) => {
+                    let _ = app_clone.emit(
+                        events::EVENT_PROVIDER_DONE,
+                        provider::DonePayload {
+                            session_id: id_clone,
+                            full_text,
+                            elapsed_secs: 0.0,
+                        },
+                    );
+                }
+                Err(e) => {
+                    let _ = app_clone.emit(
+                        events::EVENT_PROVIDER_ERROR,
+                        provider::ErrorPayload {
+                            session_id: id_clone,
+                            error: e.code.clone(),
+                            message: e.message,
+                        },
+                    );
+                }
+            }
+        });
+
         let _ = hide_suggestion_window(&app_handle);
         Ok(())
     }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
@@ -174,12 +175,24 @@ export function SuggestionPopup() {
   const hasContent = suggestions.length > 0 || selectedText.length > 0;
 
   return (
-    <div className="selection-popup" ref={contentRef}>
+    <motion.div
+      className="selection-popup"
+      ref={contentRef}
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -6 }}
+      transition={{ type: "spring", damping: 25, stiffness: 350, mass: 0.5 }}
+    >
       {selectedText && (
-        <div className="selection-popup__text">
+        <motion.div
+          className="selection-popup__text"
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          transition={{ duration: 0.15 }}
+        >
           <div className="selection-popup__text-label">Selected text</div>
           <div className="selection-popup__text-body">{selectedText}</div>
-        </div>
+        </motion.div>
       )}
 
       {!hasContent ? (
@@ -188,24 +201,31 @@ export function SuggestionPopup() {
         </div>
       ) : (
         <>
-          <div className="selection-popup__chips">
+          <motion.div className="selection-popup__chips" initial="hidden" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.04 } } }}>
             {suggestions.map((chip) => (
-              <Chip key={chip.category} chip={chip} onAction={handleAction} isActive={activeChip === chip.category} isDone={doneChip === chip.category} />
+              <motion.div key={chip.category} variants={{ hidden: { opacity: 0, scale: 0.9 }, visible: { opacity: 1, scale: 1 } }}>
+                <Chip chip={chip} onAction={handleAction} isActive={activeChip === chip.category} isDone={doneChip === chip.category} />
+              </motion.div>
             ))}
-          </div>
+          </motion.div>
 
           {selectedText && (
-            <div className="selection-popup__footer">
+            <motion.div
+              className="selection-popup__footer"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.15 }}
+            >
               <button className="selection-popup__ask-btn" onClick={handleAskPointer} type="button">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
                   <path d="M8 1C4.14 1 1 4.14 1 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm0 12c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm1-7H7v4h2V6zm0-2H7v2h2V4z" fill="currentColor" />
                 </svg>
                 Ask Pointer...
               </button>
-            </div>
+            </motion.div>
           )}
         </>
       )}
-    </div>
+    </motion.div>
   );
 }

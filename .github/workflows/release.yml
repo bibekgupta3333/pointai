@@ -1,0 +1,168 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build, Sign, Notarize, and Release
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Install Rust toolchain ──
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      # ── Cache Rust dependencies ──
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # ── Node.js for frontend ──
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      # ── Install system deps ──
+      - name: Install create-dmg
+        run: brew install create-dmg
+
+      # ── Import Apple signing cert ──
+      - name: Import Apple Developer ID certificate
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_B64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: |
+          echo "$APPLE_CERT_BASE64" | base64 --decode > /tmp/cert.p12
+          security create-keychain -p temp temp.keychain
+          security default-keychain -s temp.keychain
+          security unlock-keychain -p temp temp.keychain
+          security import /tmp/cert.p12 -k temp.keychain \
+            -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: -s -k temp temp.keychain
+          rm /tmp/cert.p12
+
+      # ── Harden CSP for production (strip unsafe-eval) ──
+      - name: Strip unsafe-eval from CSP
+        run: chmod +x scripts/strip-unsafe-eval.sh && ./scripts/strip-unsafe-eval.sh apply
+
+      # ── Build release bundle ──
+      - name: Build app bundle
+        run: npx tauri build --target ${{ matrix.target }}
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ENTITLEMENTS: build/entitlements.mac.plist
+          CI: false
+
+      # ── Derive platform arch for artifact naming ──
+      - name: Set arch name
+        id: arch
+        run: |
+          if [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then
+            echo "arch=arm64" >> "$GITHUB_OUTPUT"
+          else
+            echo "arch=x64" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ── Notarize ──
+      - name: Notarize with Apple
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          DMG="src-tauri/target/${{ matrix.target }}/release/bundle/dmg/pointer-panel_${{ github.ref_name }}_${{ steps.arch.outputs.arch }}.dmg"
+          xcrun notarytool store-credentials "pointer-notary" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          xcrun notarytool submit "$DMG" \
+            --keychain-profile "pointer-notary" --wait
+
+      # ── Staple ──
+      - name: Staple notarization ticket
+        run: |
+          DMG="src-tauri/target/${{ matrix.target }}/release/bundle/dmg/pointer-panel_${{ github.ref_name }}_${{ steps.arch.outputs.arch }}.dmg"
+          xcrun stapler staple "$DMG"
+
+      # ── Generate updater signature ──
+      - name: Generate update signature
+        env:
+          UPDATER_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+        run: |
+          echo "$UPDATER_PRIVATE_KEY" > /tmp/updater.key
+          DMG="src-tauri/target/${{ matrix.target }}/release/bundle/dmg/pointer-panel_${{ github.ref_name }}_${{ steps.arch.outputs.arch }}.dmg"
+          cargo tauri signer sign --key /tmp/updater.key "$DMG" > "${DMG}.sig"
+          rm /tmp/updater.key
+
+      # ── Upload artifact ──
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: pointer-panel-${{ steps.arch.outputs.arch }}
+          path: |
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg.sig
+
+  create-release:
+    needs: build-and-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+
+      - name: Generate update manifest
+        run: |
+          ARM64_SIG=$(cat pointer-panel-arm64/*.dmg.sig)
+          X64_SIG=$(cat pointer-panel-x64/*.dmg.sig)
+          VERSION="${GITHUB_REF_NAME#v}"
+          cat > latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "notes": "See https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "darwin-aarch64": {
+                "signature": "${ARM64_SIG}",
+                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/pointer-panel_${VERSION}_arm64.dmg"
+              },
+              "darwin-x86_64": {
+                "signature": "${X64_SIG}",
+                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/pointer-panel_${VERSION}_x64.dmg"
+              }
+            }
+          }
+          EOF
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Pointer Panel ${{ github.ref_name }}"
+          body_path: CHANGELOG.md
+          files: |
+            pointer-panel-arm64/*.dmg
+            pointer-panel-x64/*.dmg
+            latest.json
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          generate_release_notes: true

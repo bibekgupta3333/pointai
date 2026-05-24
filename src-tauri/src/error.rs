@@ -70,6 +70,14 @@ pub mod codes {
     pub const PROVIDER_NO_STDOUT: &str = "PROVIDER_NO_STDOUT";
     pub const UNSUPPORTED_PROVIDER: &str = "UNSUPPORTED_PROVIDER";
     pub const INTERNAL_ERROR: &str = "INTERNAL_ERROR";
+    pub const KEYCHAIN_UNAVAILABLE: &str = "KEYCHAIN_UNAVAILABLE";
+    pub const KEYCHAIN_ERROR: &str = "KEYCHAIN_ERROR";
+    pub const CREDENTIAL_SAVE_FAILED: &str = "CREDENTIAL_SAVE_FAILED";
+    pub const CREDENTIAL_DELETE_FAILED: &str = "CREDENTIAL_DELETE_FAILED";
+    pub const WINDOW_NOT_FOUND: &str = "WINDOW_NOT_FOUND";
+    pub const WINDOW_OPERATION_FAILED: &str = "WINDOW_OPERATION_FAILED";
+    pub const SUGGESTION_NOT_FOUND: &str = "SUGGESTION_NOT_FOUND";
+    pub const COMMAND_ERROR: &str = "COMMAND_ERROR";
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod executor;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -131,6 +132,7 @@ pub fn run_agent_loop(
     _cancel_flag: Arc<AtomicBool>,
     executor: &dyn executor::ToolExecutor,
     on_chunk: &mut dyn FnMut(&str),
+    on_tool_activity: &mut dyn FnMut(&str, &str, Option<&str>),
 ) -> Result<String, AppError> {
     let tools = default_tools();
     let mut messages = vec![serde_json::json!({
@@ -182,11 +184,15 @@ pub fn run_agent_loop(
                 }]
             }));
 
+            on_tool_activity(&tc.name, "running", None);
+
             let result = executor.execute(&tc.name, &tc.arguments);
             let output = match &result {
                 Ok(r) => r.clone(),
                 Err(e) => format!("Error: {}", e),
             };
+            let status = if result.is_ok() { "completed" } else { "failed" };
+            on_tool_activity(&tc.name, status, Some(&output));
 
             messages.push(serde_json::json!({
                 "role": "tool",

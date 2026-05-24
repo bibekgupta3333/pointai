@@ -2,8 +2,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
+use crate::agent::approval::ApprovalState;
 use crate::context;
 use crate::error::{AppError, codes};
 use crate::paths::{home_dir, is_pointer_owned_path};
@@ -13,7 +14,7 @@ use crate::session::{
     self, CaptureMode, CapturedContext, Message, MessageRole, Session, SessionStatus, generate_id,
     now_secs, to_summary,
 };
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, Theme, TriggerMode};
 use crate::storage::StorageLayout;
 
 // ── Legacy commands ──────────────────────────────────────────────
@@ -191,6 +192,19 @@ pub fn capture_region(sound: Option<bool>) -> Result<String, AppError> {
 }
 
 #[tauri::command]
+pub fn capture_region_centered(width: Option<u32>, height: Option<u32>) -> Result<String, AppError> {
+    let w = width.unwrap_or(800);
+    let h = height.unwrap_or(600);
+    eprintln!("[pointer] command: capture_region_centered size={}x{}", w, h);
+    let storage = StorageLayout::new();
+    let result = context::capture_region_centered(&storage, w, h);
+    if let Ok(ref path) = result {
+        eprintln!("[pointer] command: capture_region_centered -> saved to {}", path);
+    }
+    result
+}
+
+#[tauri::command]
 pub fn get_cursor_position_cmd() -> Result<(f64, f64), AppError> {
     let pos = get_mouse_position();
     eprintln!("[pointer] command: get_cursor_position -> ({:.0},{:.0})", pos.0, pos.1);
@@ -255,11 +269,94 @@ pub fn set_provider(provider_id: String) -> Result<(), AppError> {
 }
 
 #[tauri::command]
+pub fn get_settings() -> Result<AppSettings, AppError> {
+    eprintln!("[pointer] command: get_settings");
+    let storage = StorageLayout::new();
+    AppSettings::load(&storage)
+}
+
+#[tauri::command]
+pub fn update_settings(
+    app_handle: tauri::AppHandle,
+    trigger_mode: Option<TriggerMode>,
+    wiggle_sensitivity: Option<u32>,
+    right_click_delay_ms: Option<u32>,
+    theme: Option<Theme>,
+) -> Result<(), AppError> {
+    eprintln!("[pointer] command: update_settings trigger_mode={:?} wiggle_sensitivity={:?} right_click_delay_ms={:?} theme={:?}",
+        trigger_mode, wiggle_sensitivity, right_click_delay_ms, theme);
+    let storage = StorageLayout::new();
+    let mut settings = AppSettings::load(&storage)?;
+    let old_theme = settings.theme.clone();
+    if let Some(t) = trigger_mode { settings.trigger_mode = t; }
+    if let Some(w) = wiggle_sensitivity { settings.wiggle_sensitivity = w; }
+    if let Some(r) = right_click_delay_ms { settings.right_click_delay_ms = r; }
+    if let Some(ref t) = theme { settings.theme = t.clone(); }
+    settings.save(&storage)?;
+
+    if theme.is_some() && settings.theme != old_theme {
+        let _ = app_handle.emit(
+            crate::events::EVENT_THEME_CHANGE,
+            &serde_json::json!({ "theme": settings.theme }),
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn cancel_provider(
     state: tauri::State<'_, provider::ProviderState>,
 ) -> Result<(), AppError> {
     eprintln!("[pointer] command: cancel_provider");
     state.cancel_current();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn approve_tool(
+    app_handle: tauri::AppHandle,
+    approval: tauri::State<'_, ApprovalState>,
+) -> Result<(), AppError> {
+    eprintln!("[pointer] command: approve_tool");
+    let pending = approval.pending();
+    approval.respond(true).map_err(|e| {
+        AppError::new("APPROVAL_ERROR")
+            .message("No pending tool to approve")
+            .debug(e)
+    })?;
+    if let Some(ref req) = pending {
+        let _ = app_handle.emit(
+            crate::events::EVENT_TOOL_APPROVAL_RESPONSE,
+            &serde_json::json!({
+                "toolName": req.tool_name,
+                "approved": true,
+            }),
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn deny_tool(
+    app_handle: tauri::AppHandle,
+    approval: tauri::State<'_, ApprovalState>,
+) -> Result<(), AppError> {
+    eprintln!("[pointer] command: deny_tool");
+    let pending = approval.pending();
+    approval.respond(false).map_err(|e| {
+        AppError::new("APPROVAL_ERROR")
+            .message("No pending tool to deny")
+            .debug(e)
+    })?;
+    if let Some(ref req) = pending {
+        let _ = app_handle.emit(
+            crate::events::EVENT_TOOL_APPROVAL_RESPONSE,
+            &serde_json::json!({
+                "toolName": req.tool_name,
+                "approved": false,
+            }),
+        );
+    }
     Ok(())
 }
 
@@ -283,173 +380,243 @@ pub async fn send_message(
     session.updated_at = now;
     session::save_session(&storage, &session)?;
 
-    let provider_id = session.provider.clone();
-
-    // Validate provider
-    let providers = provider::detect_providers();
-    let info = providers.iter().find(|p| p.id == provider_id);
-    match info {
-        Some(p) if p.available => {}
-        _ => {
-            eprintln!("[pointer] command: send_message -> provider '{}' not available", provider_id);
-            return Err(AppError::new(codes::PROVIDER_NOT_FOUND)
-                .message(format!("Provider '{}' is not available — check API key", provider_id))
-                .suggest(vec!["Install the provider CLI", "Set an API key", "Switch to a different provider"])
-                .recoverable(true));
-        }
-    }
-
-    let adapter = provider::get_adapter(&provider_id).ok_or_else(|| {
-        eprintln!("[pointer] command: send_message -> no adapter for {}", provider_id);
-        AppError::new(codes::UNSUPPORTED_PROVIDER)
-            .message(format!("Provider '{}' has no adapter in this version", provider_id))
-            .recoverable(true)
-    })?;
-
     let prompt = crate::prompt::build_prompt(&session);
     let settings = AppSettings::load(&storage)?;
-    let model = provider::resolve_model(&provider_id, &settings.provider_models);
 
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    state.set_active(session_id.clone(), cancel_flag.clone());
-    eprintln!("[pointer] command: send_message -> provider={}, model={}, kind={:?}", provider_id, model, adapter.kind());
+    // Resolve provider chain with failover
+    let chain = provider::router::resolve_provider_chain();
+    if chain.is_empty() {
+        eprintln!("[pointer] command: send_message -> no providers available");
+        return Err(AppError::new(codes::PROVIDER_NOT_FOUND)
+            .message("No providers are available — check API keys or install a provider CLI")
+            .suggest(vec!["Set an API key in Pointer settings", "Install opencode or codex CLI"])
+            .recoverable(true));
+    }
 
-    let result = match adapter.kind() {
-        provider::ProviderKind::Cli => {
-            let mut cmd = adapter.build_command(&prompt);
-            let cmd_str = cmd.get_program().to_string_lossy().to_string();
-            eprintln!("[pointer] command: send_message -> spawning CLI: {}", cmd_str);
-            if !security::is_allowed_command(&cmd_str) {
-                eprintln!("[pointer] command: send_message -> command not allowed: {}", cmd_str);
-                return Err(AppError::new("COMMAND_NOT_ALLOWED")
-                    .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
-                    .recoverable(true));
+    let start_index = provider::router::resolve_start_index(&chain, &session.provider);
+    let mut last_error: Option<AppError> = None;
+
+    for i in start_index..chain.len() {
+        let provider_id = &chain[i];
+
+        // Validate provider is available
+        let providers = provider::detect_providers();
+        match providers.iter().find(|p| p.id == provider_id.as_str()) {
+            Some(p) if p.available => {}
+            _ => {
+                eprintln!("[pointer] command: send_message -> provider '{}' not available, skipping", provider_id);
+                continue;
             }
-            let child = cmd.spawn().map_err(|e| {
-                eprintln!("[pointer] command: send_message -> spawn failed: {}", e);
-                AppError::new(codes::PROVIDER_SPAWN_FAILED)
-                    .message(format!("Failed to start {}", provider_id))
-                    .debug(e.to_string()).recoverable(true)
-            })?;
-            provider::run_provider_with_events(
-                child, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
-            )
         }
-        provider::ProviderKind::HttpApi => {
-            let creds = provider::credentials::CredentialsStore::new();
-            let api_key = creds.get(&provider_id).ok_or_else(|| {
-                eprintln!("[pointer] command: send_message -> no API key for {}", provider_id);
-                AppError::new("CREDENTIAL_NOT_SET")
-                    .message(format!("No API key configured for {}", provider_id))
-                    .suggest(vec![
-                        "Set an API key in Pointer settings",
-                        &format!("Set the {} environment variable", match provider_id.as_str() {
-                            "chatgpt" => "OPENAI_API_KEY",
-                            "claude" => "ANTHROPIC_API_KEY",
-                            "gemini" => "GEMINI_API_KEY",
-                            _ => "API_KEY",
-                        }),
-                    ])
-                    .recoverable(true)
-            })?;
 
-            if adapter.supports_agent_mode() {
-                eprintln!("[pointer] command: send_message -> agent mode");
-                let started_at = std::time::Instant::now();
-                let _ = app_handle.emit(
-                    crate::events::EVENT_PROVIDER_START,
-                    &provider::StartPayload {
-                        session_id: session_id.clone(),
-                        provider: provider_id.clone(),
-                    },
-                );
+        let adapter = match provider::get_adapter(provider_id) {
+            Some(a) => a,
+            None => {
+                eprintln!("[pointer] command: send_message -> no adapter for {}", provider_id);
+                continue;
+            }
+        };
 
-                let executor = crate::agent::executor::MiniExecutor;
-                let agent_result = crate::agent::run_agent_loop(
-                    &provider_id,
-                    &api_key,
-                    &model,
-                    &prompt,
-                    cancel_flag,
-                    &executor,
-                    &mut |chunk| {
-                        let _ = app_handle.emit(
-                            crate::events::EVENT_PROVIDER_CHUNK,
-                            &provider::ChunkPayload {
-                                session_id: session_id.clone(),
-                                chunk: chunk.to_string(),
-                            },
-                        );
-                    },
-                );
+        let model = provider::resolve_model(provider_id, &settings.provider_models);
 
-                let elapsed = started_at.elapsed().as_secs_f64();
-                match &agent_result {
-                    Ok(output) => {
-                        eprintln!("[pointer] command: send_message -> agent done in {:.1}s, output_len={}", elapsed, output.len());
-                        let _ = app_handle.emit(
-                            crate::events::EVENT_PROVIDER_DONE,
-                            &provider::DonePayload {
-                                session_id: session_id.clone(),
-                                full_text: output.clone(),
-                                elapsed_secs: elapsed,
-                            },
-                        );
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        state.set_active(session_id.clone(), cancel_flag.clone());
+        state.start_clipboard_polling(app_handle.clone());
+        eprintln!("[pointer] command: send_message -> provider={}, model={}, kind={:?} (attempt {}/{})",
+            provider_id, model, adapter.kind(), i - start_index + 1, chain.len() - start_index);
+
+        let result = match adapter.kind() {
+            provider::ProviderKind::Cli => {
+                let mut cmd = adapter.build_command(&prompt);
+                let cmd_str = cmd.get_program().to_string_lossy().to_string();
+                eprintln!("[pointer] command: send_message -> spawning CLI: {}", cmd_str);
+                if !security::is_allowed_command(&cmd_str) {
+                    eprintln!("[pointer] command: send_message -> command not allowed: {}", cmd_str);
+                    state.clear_active();
+                    if !provider::router::has_failover(&chain, i) {
+                        return Err(AppError::new("COMMAND_NOT_ALLOWED")
+                            .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
+                            .recoverable(true));
                     }
-                    Err(err) => {
-                        eprintln!("[pointer] command: send_message -> agent error: {}", err);
-                        let _ = app_handle.emit(
-                            crate::events::EVENT_PROVIDER_ERROR,
-                            &provider::ErrorPayload {
-                                session_id: session_id.clone(),
-                                error: err.code.clone(),
-                                message: err.message.clone(),
-                            },
-                        );
-                    }
+                    last_error = Some(AppError::new("COMMAND_NOT_ALLOWED")
+                        .message(format!("Command '{}' is not in the provider allowlist", cmd_str))
+                        .recoverable(true));
+                    continue;
                 }
-                agent_result
-            } else {
-                eprintln!("[pointer] command: send_message -> simple chat mode");
-                let request = adapter.build_chat_request(&prompt, &model, &api_key);
-                provider::run_api_provider_with_events(
-                    request, cancel_flag, None, app_handle.clone(), session_id.clone(), &provider_id,
+                let child = match cmd.spawn() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("[pointer] command: send_message -> spawn failed: {}", e);
+                        state.clear_active();
+                        let err = AppError::new(codes::PROVIDER_SPAWN_FAILED)
+                            .message(format!("Failed to start {}", provider_id))
+                            .debug(e.to_string()).recoverable(true);
+                        last_error = Some(err);
+                        continue;
+                    }
+                };
+                provider::run_provider_with_events(
+                    child, cancel_flag, None, app_handle.clone(), session_id.clone(), provider_id,
                 )
             }
-        }
-    };
+            provider::ProviderKind::HttpApi => {
+                let creds = provider::credentials::CredentialsStore::new();
+                let api_key = match creds.get(provider_id) {
+                    Some(k) => k,
+                    None => {
+                        eprintln!("[pointer] command: send_message -> no API key for {}", provider_id);
+                        state.clear_active();
+                        let err = AppError::new("CREDENTIAL_NOT_SET")
+                            .message(format!("No API key configured for {}", provider_id))
+                            .suggest(vec![
+                                "Set an API key in Pointer settings",
+                                &format!("Set the {} environment variable", match provider_id.as_str() {
+                                    "chatgpt" => "OPENAI_API_KEY",
+                                    "claude" => "ANTHROPIC_API_KEY",
+                                    "gemini" => "GEMINI_API_KEY",
+                                    "openrouter" => "OPENROUTER_API_KEY",
+                                    _ => "API_KEY",
+                                }),
+                            ])
+                            .recoverable(true);
+                        last_error = Some(err);
+                        continue;
+                    }
+                };
 
-    state.clear_active();
+                if adapter.supports_agent_mode() {
+                    eprintln!("[pointer] command: send_message -> agent mode");
+                    let started_at = std::time::Instant::now();
+                    let _ = app_handle.emit(
+                        crate::events::EVENT_PROVIDER_START,
+                        &provider::StartPayload {
+                            session_id: session_id.clone(),
+                            provider: provider_id.clone(),
+                        },
+                    );
 
-    match result {
-        Ok(response) => {
-            let trimmed = response.trim().to_string();
-            eprintln!("[pointer] command: send_message -> success, response_len={}", trimmed.len());
-            let now = now_secs();
-            session.status = self::SessionStatus::Complete;
-            session.messages.push(Message {
-                role: self::MessageRole::Assistant,
-                content: trimmed.clone(),
-                timestamp: now,
-            });
-            session.updated_at = now;
-            session::save_session(&storage, &session)?;
+                    let approval = app_handle.state::<ApprovalState>();
+                    let executor = crate::agent::executor::MiniExecutor::new(
+                        app_handle.clone(),
+                        ApprovalState::clone(&approval),
+                    );
+                    let mut on_tool_activity = |tool_name: &str, status: &str, output: Option<&str>| {
+                        let _ = app_handle.emit(
+                            crate::events::EVENT_TOOL_ACTIVITY,
+                            &crate::agent::approval::ToolActivityPayload {
+                                tool_name: tool_name.to_string(),
+                                status: status.to_string(),
+                                output: output.map(|s| s.to_string()),
+                            },
+                        );
+                    };
+                    let agent_result = crate::agent::run_agent_loop(
+                        provider_id,
+                        &api_key,
+                        &model,
+                        &prompt,
+                        cancel_flag,
+                        &executor,
+                        &mut |chunk| {
+                            let _ = app_handle.emit(
+                                crate::events::EVENT_PROVIDER_CHUNK,
+                                &provider::ChunkPayload {
+                                    session_id: session_id.clone(),
+                                    chunk: chunk.to_string(),
+                                },
+                            );
+                        },
+                        &mut on_tool_activity,
+                    );
 
-            let _ = app_handle.emit(
-                crate::events::EVENT_SESSION_UPDATED,
-                &serde_json::json!({ "sessionId": session_id }),
-            );
+                    let elapsed = started_at.elapsed().as_secs_f64();
+                    match &agent_result {
+                        Ok(output) => {
+                            eprintln!("[pointer] command: send_message -> agent done in {:.1}s, output_len={}", elapsed, output.len());
+                            let _ = app_handle.emit(
+                                crate::events::EVENT_PROVIDER_DONE,
+                                &provider::DonePayload {
+                                    session_id: session_id.clone(),
+                                    full_text: output.clone(),
+                                    elapsed_secs: elapsed,
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            eprintln!("[pointer] command: send_message -> agent error: {}", err);
+                            let _ = app_handle.emit(
+                                crate::events::EVENT_PROVIDER_ERROR,
+                                &provider::ErrorPayload {
+                                    session_id: session_id.clone(),
+                                    error: err.code.clone(),
+                                    message: err.message.clone(),
+                                },
+                            );
+                        }
+                    }
+                    agent_result
+                } else {
+                    eprintln!("[pointer] command: send_message -> simple chat mode");
+                    let request = adapter.build_chat_request(&prompt, &model, &api_key);
+                    provider::run_api_provider_with_events(
+                        request, cancel_flag, None, app_handle.clone(), session_id.clone(), provider_id,
+                    )
+                }
+            }
+        };
 
-            Ok(trimmed)
-        }
-        Err(e) => {
-            eprintln!("[pointer] command: send_message -> failed: {}", e);
-            Err(e)
+        state.clear_active();
+
+        match result {
+            Ok(response) => {
+                let trimmed = response.trim().to_string();
+                eprintln!("[pointer] command: send_message -> success from provider={}, response_len={}", provider_id, trimmed.len());
+                let now = now_secs();
+                session.status = self::SessionStatus::Complete;
+                session.messages.push(Message {
+                    role: self::MessageRole::Assistant,
+                    content: trimmed.clone(),
+                    timestamp: now,
+                });
+                session.updated_at = now;
+                session::save_session(&storage, &session)?;
+
+                let _ = app_handle.emit(
+                    crate::events::EVENT_SESSION_UPDATED,
+                    &serde_json::json!({ "sessionId": session_id }),
+                );
+
+                return Ok(trimmed);
+            }
+            Err(err) => {
+                eprintln!("[pointer] command: send_message -> provider={} failed: {}", provider_id, err);
+                if provider::router::is_auth_app_error(&err) {
+                    eprintln!("[pointer] command: send_message -> auth error on {}, stopping chain", provider_id);
+                    return Err(err);
+                }
+                last_error = Some(err);
+                if provider::router::has_failover(&chain, i) {
+                    eprintln!("[pointer] command: send_message -> failover to next provider");
+                    continue;
+                }
+                return Err(last_error.take().unwrap());
+            }
         }
     }
+
+    Err(last_error.unwrap_or_else(|| {
+        AppError::new("ALL_PROVIDERS_FAILED")
+            .message("All available providers failed to respond")
+            .recoverable(true)
+    }))
 }
 
 // ── Credential commands ─────────────────────────────────────────
+
+#[tauri::command]
+pub fn is_keychain_available() -> bool {
+    provider::keychain::is_available()
+}
 
 #[tauri::command]
 pub fn get_credential_status(provider_id: String) -> provider::CredentialStatus {
@@ -598,6 +765,66 @@ pub fn ping_provider(provider_id: String) -> Result<bool, AppError> {
     }
 }
 
+#[tauri::command]
+pub fn get_provider_health() -> Vec<provider::health::ProviderHealth> {
+    let health = provider::health::probe_provider_health();
+    eprintln!("[pointer] command: get_provider_health -> {} results", health.len());
+    health
+}
+
+// ── Voice commands ───────────────────────────────────────────────
+
+#[tauri::command]
+pub fn speak_text(text: String) -> Result<(), AppError> {
+    eprintln!("[pointer] command: speak_text len={}", text.len());
+    let player = crate::voice::tts::TtsPlayer::new();
+    player.speak(&text)
+}
+
+#[tauri::command]
+pub fn stop_speaking() -> Result<(), AppError> {
+    eprintln!("[pointer] command: stop_speaking");
+    let player = crate::voice::tts::TtsPlayer::new();
+    player.stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn is_speaking() -> bool {
+    let player = crate::voice::tts::TtsPlayer::new();
+    player.is_speaking()
+}
+
+#[tauri::command]
+pub fn transcribe_audio(audio_base64: String) -> Result<String, AppError> {
+    eprintln!("[pointer] command: transcribe_audio len={}", audio_base64.len());
+    crate::voice::transcribe::transcribe_audio(&audio_base64)
+}
+
+// ── Session export commands ──────────────────────────────────────
+
+#[tauri::command]
+pub fn export_session_html(session_id: String) -> Result<String, AppError> {
+    eprintln!("[pointer] command: export_session_html id={}", session_id);
+    let storage = StorageLayout::new();
+    let session = crate::session::load_session(&storage, &session_id)?;
+    let html = crate::session::export::render_html(&session);
+    eprintln!("[pointer] command: export_session_html -> {} bytes", html.len());
+    Ok(html)
+}
+
+#[tauri::command]
+pub fn truncate_session(session_id: String, max_tokens: usize) -> Result<(), AppError> {
+    eprintln!("[pointer] command: truncate_session id={}, max_tokens={}", session_id, max_tokens);
+    let storage = StorageLayout::new();
+    let mut session = crate::session::load_session(&storage, &session_id)?;
+    let original_len = session.messages.len();
+    session.messages = crate::session::truncate::truncate_for_budget(&session.messages, max_tokens);
+    eprintln!("[pointer] command: truncate_session -> {} -> {} messages", original_len, session.messages.len());
+    crate::session::save_session(&storage, &session)?;
+    Ok(())
+}
+
 // ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -614,7 +841,7 @@ mod tests {
 
     #[test]
     fn test_send_message_requires_known_provider() {
-        for id in &["opencode", "codex", "chatgpt", "claude", "gemini"] {
+        for id in &["opencode", "codex", "chatgpt", "claude", "gemini", "openrouter"] {
             assert!(provider::get_adapter(id).is_some(), "{} adapter should exist", id);
         }
         assert!(provider::get_adapter("nonexistent").is_none());
@@ -627,5 +854,68 @@ mod tests {
             let adapter = provider::get_adapter(id).unwrap();
             assert_eq!(adapter.kind(), expected_kind, "{} should be {:?}", id, expected_kind);
         }
+    }
+
+    #[test]
+    fn test_get_settings_loads_defaults() {
+        let tmp = std::env::temp_dir().join(format!("pointer-test-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let storage = StorageLayout::with_root(tmp.clone());
+        let settings = AppSettings::load(&storage).unwrap();
+        assert!(!settings.active_provider.is_empty());
+        assert!(matches!(settings.trigger_mode, TriggerMode::Hotkey));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_update_settings_changes_trigger_mode() {
+        let mut settings = AppSettings::default();
+        assert!(matches!(settings.trigger_mode, TriggerMode::Hotkey));
+
+        settings.trigger_mode = TriggerMode::MouseWiggle;
+        assert!(matches!(settings.trigger_mode, TriggerMode::MouseWiggle));
+
+        settings.trigger_mode = TriggerMode::RightClickHold;
+        assert!(matches!(settings.trigger_mode, TriggerMode::RightClickHold));
+
+        settings.trigger_mode = TriggerMode::Any;
+        assert!(matches!(settings.trigger_mode, TriggerMode::Any));
+
+        settings.wiggle_sensitivity = 5;
+        assert_eq!(settings.wiggle_sensitivity, 5);
+
+        settings.right_click_delay_ms = 500;
+        assert_eq!(settings.right_click_delay_ms, 500);
+    }
+
+    #[test]
+    fn test_update_settings_changes_theme() {
+        let mut settings = AppSettings::default();
+        assert!(matches!(settings.theme, Theme::Dark));
+
+        settings.theme = Theme::Light;
+        assert!(matches!(settings.theme, Theme::Light));
+
+        settings.theme = Theme::System;
+        assert!(matches!(settings.theme, Theme::System));
+    }
+
+    #[test]
+    fn test_update_settings_partial_does_not_overwrite() {
+        let settings = AppSettings {
+            active_provider: "test-provider".to_string(),
+            trigger_mode: TriggerMode::Any,
+            wiggle_sensitivity: 7,
+            right_click_delay_ms: 800,
+            theme: Theme::Light,
+            ..AppSettings::default()
+        };
+
+        assert_eq!(settings.active_provider, "test-provider");
+        assert!(matches!(settings.trigger_mode, TriggerMode::Any));
+        assert_eq!(settings.wiggle_sensitivity, 7);
+        assert_eq!(settings.right_click_delay_ms, 800);
+        assert!(matches!(settings.theme, Theme::Light));
     }
 }

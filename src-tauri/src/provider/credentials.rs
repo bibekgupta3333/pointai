@@ -2,16 +2,27 @@ use std::path::PathBuf;
 
 use crate::paths::pointer_root;
 
+use super::keychain;
 use super::CredentialStatus;
 
 pub struct CredentialsStore {
     root: PathBuf,
+    keychain_available: bool,
 }
 
 impl CredentialsStore {
     pub fn new() -> Self {
+        let root = pointer_root().join("credentials");
+        let kc = keychain::is_available();
+        if kc {
+            eprintln!("[pointer] credentials: OS keychain available — using secure storage");
+            Self::migrate_from_files(&root);
+        } else {
+            eprintln!("[pointer] credentials: OS keychain unavailable — using file storage");
+        }
         Self {
-            root: pointer_root().join("credentials"),
+            root,
+            keychain_available: kc,
         }
     }
 
@@ -19,24 +30,38 @@ impl CredentialsStore {
         if let Some(key) = Self::env_var_for(provider_id) {
             return Some(key);
         }
-        let path = self.key_path(provider_id);
-        std::fs::read_to_string(&path)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
+        if self.keychain_available {
+            if let Some(key) = keychain::get_key(provider_id) {
+                return Some(key);
+            }
+            let path = self.key_path(provider_id);
+            if path.exists() {
+                if let Some(key) = self.read_file(&path) {
+                    if keychain::store_key(provider_id, &key).is_ok() {
+                        let _ = std::fs::remove_file(&path);
+                        eprintln!("[pointer] credentials: lazy-migrated {} from file to keychain", provider_id);
+                    }
+                    return Some(key);
+                }
+            }
+            return None;
+        }
+        self.read_file(&self.key_path(provider_id))
     }
 
     pub fn set(&self, provider_id: &str, key: &str) -> Result<(), String> {
-        let path = self.key_path(provider_id);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        if self.keychain_available {
+            keychain::store_key(provider_id, key)?;
+            let path = self.key_path(provider_id);
+            let _ = std::fs::remove_file(&path);
+            Ok(())
+        } else {
+            self.set_in_file(provider_id, key)
         }
-        std::fs::write(&path, key).map_err(|e| e.to_string())?;
-        set_600_perms(&path)?;
-        Ok(())
     }
 
     pub fn delete(&self, provider_id: &str) -> Result<(), String> {
+        let _ = keychain::delete_key(provider_id);
         let path = self.key_path(provider_id);
         if path.exists() {
             std::fs::remove_file(&path).map_err(|e| e.to_string())?;
@@ -48,17 +73,14 @@ impl CredentialsStore {
         if Self::env_var_for(provider_id).is_some() {
             return CredentialStatus::EnvVar;
         }
-        let path = self.key_path(provider_id);
-        if path.exists() {
-            std::fs::read_to_string(&path)
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .map(|_| CredentialStatus::Set)
-                .unwrap_or(CredentialStatus::None)
-        } else {
-            CredentialStatus::None
+        if self.keychain_available && keychain::get_key(provider_id).is_some() {
+            return CredentialStatus::Set;
         }
+        let path = self.key_path(provider_id);
+        if path.exists() && self.read_file(&path).is_some() {
+            return CredentialStatus::Set;
+        }
+        CredentialStatus::None
     }
 
     pub fn masked_key(&self, provider_id: &str) -> Option<String> {
@@ -71,6 +93,44 @@ impl CredentialsStore {
         Some(format!("{}...{}", prefix, suffix))
     }
 
+    fn read_file(&self, path: &PathBuf) -> Option<String> {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    fn migrate_from_files(root: &PathBuf) {
+        let providers = ["chatgpt", "claude", "gemini", "openrouter", "opencode", "codex"];
+        for provider in &providers {
+            let path = root.join(format!("{}.key", provider));
+            if !path.exists() {
+                continue;
+            }
+            let key = match std::fs::read_to_string(&path) {
+                Ok(s) => s.trim().to_string(),
+                Err(_) => continue,
+            };
+            if key.is_empty() {
+                continue;
+            }
+            if keychain::store_key(provider, &key).is_ok() {
+                let _ = std::fs::remove_file(&path);
+                eprintln!("[pointer] credentials: migrated {} from file to keychain", provider);
+            }
+        }
+    }
+
+    fn set_in_file(&self, provider_id: &str, key: &str) -> Result<(), String> {
+        let path = self.key_path(provider_id);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, key).map_err(|e| e.to_string())?;
+        set_600_perms(&path)?;
+        Ok(())
+    }
+
     fn key_path(&self, provider_id: &str) -> PathBuf {
         self.root.join(format!("{}.key", provider_id))
     }
@@ -80,6 +140,7 @@ impl CredentialsStore {
             "chatgpt" => "OPENAI_API_KEY",
             "claude" => "ANTHROPIC_API_KEY",
             "gemini" => "GEMINI_API_KEY",
+            "openrouter" => "OPENROUTER_API_KEY",
             _ => return None,
         };
         std::env::var(var).ok()
@@ -112,7 +173,7 @@ mod tests {
             .join(format!("pointer-cred-test-{}-{}", std::process::id(), seq));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        CredentialsStore { root: tmp }
+        CredentialsStore { root: tmp, keychain_available: false }
     }
 
     #[test]
@@ -182,7 +243,6 @@ mod tests {
     #[test]
     fn test_delete_nonexistent() {
         let store = test_store();
-        // Should not error
         assert!(store.delete("nonexistent").is_ok());
     }
 
@@ -194,5 +254,31 @@ mod tests {
         assert_eq!(store.get("chatgpt").as_deref(), Some("openai-key"));
         assert_eq!(store.get("claude").as_deref(), Some("anthropic-key"));
         assert!(store.get("gemini").is_none());
+    }
+
+    #[test]
+    fn test_keychain_fallback_when_unavailable() {
+        let store = test_store();
+        store.set("chatgpt", "file-only-key").unwrap();
+        assert_eq!(store.get("chatgpt").as_deref(), Some("file-only-key"));
+        assert_eq!(store.status("chatgpt"), CredentialStatus::Set);
+    }
+
+    #[test]
+    fn test_file_migration_on_get() {
+        let seq = CRED_TEST_SEQ.fetch_add(1, Ordering::SeqCst);
+        let tmp = std::env::temp_dir()
+            .join(format!("pointer-cred-migrate-test-{}-{}", std::process::id(), seq));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let store = CredentialsStore { root: tmp.clone(), keychain_available: false };
+        store.set("chatgpt", "migrate-me").unwrap();
+        drop(store);
+
+        let store = CredentialsStore { root: tmp.clone(), keychain_available: true };
+        assert_eq!(store.get("chatgpt").as_deref(), Some("migrate-me"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

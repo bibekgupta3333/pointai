@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 use core_foundation::base::{CFTypeRef, TCFType, CFIndex};
 use core_foundation::runloop::CFRunLoop;
 use core_foundation::string::CFString;
+use tauri::Emitter;
 
 use super::{AccessibilityEvent, AccessibilityProvider, SelectionBounds};
+
+type CFStringRef = CFTypeRef;
 
 // Cooldown period after hotkey press (ms) - prevents polling from firing duplicate events
 const HOTKEY_COOLDOWN_MS: u64 = 500;
@@ -39,15 +42,20 @@ impl MacAccessibilityProvider {
     /// Check if we're still in cooldown period after hotkey press
     fn in_hotkey_cooldown(&self) -> bool {
         let last_hotkey = self.hotkey_cooldown.load(Ordering::SeqCst);
-        if last_hotkey == 0 {
-            return false;
-        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        now.saturating_sub(last_hotkey) < HOTKEY_COOLDOWN_MS
+        is_in_cooldown(last_hotkey, now, HOTKEY_COOLDOWN_MS)
     }
+}
+
+/// Pure: check if we're still in cooldown period after hotkey press
+fn is_in_cooldown(last_hotkey: u64, now: u64, cooldown_ms: u64) -> bool {
+    if last_hotkey == 0 {
+        return false;
+    }
+    now.saturating_sub(last_hotkey) < cooldown_ms
 }
 
 impl AccessibilityProvider for MacAccessibilityProvider {
@@ -229,7 +237,12 @@ pub(crate) fn frontmost_pid_impl() -> Option<i32> {
     if !out.status.success() {
         return None;
     }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    parse_pid_output(&out.stdout)
+}
+
+/// Pure: parse osascript PID output to integer
+fn parse_pid_output(output: &[u8]) -> Option<i32> {
+    let s = String::from_utf8_lossy(output).trim().to_string();
     s.parse().ok()
 }
 
@@ -672,6 +685,184 @@ pub fn is_secure_text_field(pid: i32) -> Result<bool, String> {
     }
 }
 
+// ── Mouse monitoring (wiggle + right-click hold) ─────────────────
+
+use std::sync::Mutex;
+
+struct MouseState {
+    positions: Vec<(f64, f64)>,
+    max_samples: usize,
+    right_down_at: Option<Instant>,
+}
+
+impl MouseState {
+    fn new() -> Self {
+        Self {
+            positions: Vec::with_capacity(20),
+            max_samples: 20,
+            right_down_at: None,
+        }
+    }
+
+    fn push(&mut self, x: f64, y: f64) {
+        if self.positions.len() >= self.max_samples {
+            self.positions.remove(0);
+        }
+        self.positions.push((x, y));
+    }
+
+    fn detect_wiggle(&self, min_reversals: u32, min_amplitude: f64) -> bool {
+        if self.positions.len() < 5 {
+            return false;
+        }
+        let mut reversals = 0u32;
+        let mut last_dir: Option<i8> = None;
+        for i in 1..self.positions.len() {
+            let dx = self.positions[i].0 - self.positions[i - 1].0;
+            if dx.abs() < min_amplitude {
+                continue;
+            }
+            let dir = if dx > 0.0 { 1i8 } else { -1 };
+            if let Some(ld) = last_dir {
+                if dir != ld {
+                    reversals += 1;
+                }
+            }
+            last_dir = Some(dir);
+        }
+        reversals >= min_reversals
+    }
+}
+
+extern "C" fn right_click_tap_callback(
+    _proxy: CFTypeRef,
+    event_type: u32,
+    event: CFTypeRef,
+    user_info: *mut std::ffi::c_void,
+) -> CFTypeRef {
+    // Must not let any Rust panic unwind across the C FFI boundary (CGEventTap callback).
+    // catch_unwind ensures we abort gracefully instead of SIGABRT.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if user_info.is_null() {
+            return;
+        }
+        let app_ptr = user_info as *const tauri::AppHandle;
+        let etype = event_type;
+
+        // kCGEventRightMouseDown = 3, kCGEventRightMouseUp = 4
+        if etype == 3 {
+            // Right mouse down — record timestamp
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            // NOTE: no trailing \0 — set_var panics if key contains null byte
+            let key = "__pointer_right_down_ms";
+            std::env::set_var(key, now.to_string());
+        } else if etype == 4 {
+            // Right mouse up — check duration
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let key = "__pointer_right_down_ms";
+            if let Ok(down_str) = std::env::var(key) {
+                if let Ok(down_ms) = down_str.parse::<u64>() {
+                    let held = now.saturating_sub(down_ms);
+                    let delay: u64 = std::env::var("__pointer_right_click_delay_ms")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(250);
+                    if held >= delay {
+                        eprintln!("[pointer] right_click_tap: long-press detected (held={}ms, threshold={}ms)", held, delay);
+                        let _ = unsafe { (*app_ptr).emit("pointer://hotkey-triggered", ()) };
+                    }
+                }
+            }
+            std::env::remove_var(key);
+        }
+    }));
+
+    if result.is_err() {
+        eprintln!("[pointer] right_click_tap_callback: caught panic inside event tap (suppressed to avoid SIGABRT)");
+    }
+
+    event
+}
+
+pub fn start_mouse_monitor(
+    running: Arc<AtomicBool>,
+    app_handle: tauri::AppHandle,
+    wiggle_sensitivity: u32,
+    right_click_delay_ms: u32,
+) {
+    eprintln!("[pointer] mouse_monitor: starting (wiggle_sensitivity={}, right_click_delay={}ms)", wiggle_sensitivity, right_click_delay_ms);
+
+    // Try CGEventTap for right-click detection
+    let app_handle_clone = app_handle.clone();
+    let tap_handle = app_handle.clone();
+    let right_click_running = running.clone();
+    std::thread::spawn(move || {
+        std::env::set_var("__pointer_right_click_delay_ms", right_click_delay_ms.to_string());
+
+        let app_box = Box::new(app_handle_clone);
+        let user_info = Box::into_raw(app_box) as *mut std::ffi::c_void;
+
+        let tap = unsafe {
+            CGEventTapCreate(
+                0, // kCGHIDEventTap
+                0, // kCGHeadInsertEventTap
+                1, // kCGEventTapOptionListenOnly
+                (1 << 3) | (1 << 4), // RightMouseDown | RightMouseUp
+                Some(right_click_tap_callback),
+                user_info,
+            )
+        };
+
+        if tap.is_null() {
+            eprintln!("[pointer] mouse_monitor: CGEventTap unavailable (no Input Monitoring permission) — right-click hold not available");
+            let _ = unsafe { Box::from_raw(user_info) };
+            return;
+        }
+
+        unsafe {
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+            if source.is_null() {
+                let _ = Box::from_raw(user_info);
+                return;
+            }
+            CGEventTapEnable(tap, true);
+            let rl = core_foundation::runloop::CFRunLoop::get_current();
+            let default_mode = core_foundation::runloop::kCFRunLoopDefaultMode;
+            CFRunLoopAddSource(
+                rl.as_concrete_TypeRef() as CFTypeRef,
+                source,
+                default_mode as CFTypeRef,
+            );
+            core_foundation::runloop::CFRunLoop::run_current();
+        }
+    });
+
+    // Wiggle detection thread
+    std::thread::spawn(move || {
+        let mut state = MouseState::new();
+
+        while running.load(Ordering::SeqCst) {
+            let (x, y) = crate::context::get_mouse_position();
+            state.push(x, y);
+
+            if wiggle_sensitivity > 0 && state.detect_wiggle(wiggle_sensitivity, 45.0) {
+                eprintln!("[pointer] mouse_monitor: wiggle detected (threshold={})", wiggle_sensitivity);
+                let _ = tap_handle.emit("pointer://hotkey-triggered", ());
+                thread::sleep(Duration::from_millis(500));
+                state.positions.clear();
+            }
+
+            thread::sleep(Duration::from_millis(55)); // ~18Hz
+        }
+    });
+}
+
 // ── Event monitoring ───────────────────────────────────────────────
 
 fn start_event_thread(running: Arc<AtomicBool>, hotkey_cooldown: Arc<AtomicU64>, tx: mpsc::Sender<AccessibilityEvent>) {
@@ -680,156 +871,6 @@ fn start_event_thread(running: Arc<AtomicBool>, hotkey_cooldown: Arc<AtomicU64>,
     // CGEventTap would be faster but requires Input Monitoring permission.
     eprintln!("[pointer] monitoring: using polling (300ms interval)");
     poll_fallback(&running, &hotkey_cooldown, &tx);
-}
-
-extern "C" fn event_tap_callback(
-    _proxy: CFTypeRef,
-    _event_type: u32,
-    event: CFTypeRef,
-    user_info: *mut std::ffi::c_void,
-) -> CFTypeRef {
-    if user_info.is_null() {
-        return event;
-    }
-    let tx_ptr = user_info as *const mpsc::Sender<AccessibilityEvent>;
-    let _ = unsafe { (*tx_ptr).send(AccessibilityEvent::MouseUp { x: 0.0, y: 0.0 }) };
-    event
-}
-
-fn start_event_tap(_running: &AtomicBool, tx: &mpsc::Sender<AccessibilityEvent>) -> Result<(), String> {
-    let tx_box = Box::new(tx.clone());
-    let user_info = Box::into_raw(tx_box) as *mut std::ffi::c_void;
-
-    let tap = unsafe {
-        CGEventTapCreate(
-            0, // kCGHIDEventTap
-            0, // kCGHeadInsertEventTap
-            1, // kCGEventTapOptionListenOnly
-            1 << 5, // LeftMouseUp event mask
-            Some(event_tap_callback),
-            user_info,
-        )
-    };
-
-    if tap.is_null() {
-        // cleanup
-        let _ = unsafe { Box::from_raw(user_info) };
-        return Err("CGEventTapCreate returned null".into());
-    }
-
-    unsafe {
-        let source = CFMachPortCreateRunLoopSource(
-            std::ptr::null(),
-            tap,
-            0,
-        );
-        if source.is_null() {
-            return Err("CFMachPortCreateRunLoopSource failed".into());
-        }
-
-        CGEventTapEnable(tap, true);
-
-        let rl = CFRunLoop::get_current();
-        let default_mode = core_foundation::runloop::kCFRunLoopDefaultMode;
-        CFRunLoopAddSource(
-            rl.as_concrete_TypeRef() as CFTypeRef,
-            source,
-            default_mode as CFTypeRef,
-        );
-
-        // Run loop blocks this thread
-        CFRunLoop::run_current();
-    }
-
-    Ok(())
-}
-
-// ── AXObserver (Item 4: native selection change monitoring) ────
-
-type CFStringRef = CFTypeRef;
-
-extern "C" fn ax_observer_callback(
-    _observer: *mut std::ffi::c_void,
-    _element: CFTypeRef,
-    _notification: CFStringRef,
-    user_info: *mut std::ffi::c_void,
-) {
-    if user_info.is_null() {
-        return;
-    }
-    let tx_ptr = user_info as *const mpsc::Sender<AccessibilityEvent>;
-    let pid = frontmost_pid_impl().unwrap_or(0);
-    if pid > 0 {
-        if let Ok(Some(text)) = selected_text_impl(pid) {
-            let _ = unsafe { (*tx_ptr).send(AccessibilityEvent::SelectionChanged { pid, text }) };
-        }
-    }
-}
-
-fn start_ax_observer(_running: &AtomicBool, tx: &mpsc::Sender<AccessibilityEvent>) -> Result<(), String> {
-    let pid = match frontmost_pid_impl() {
-        Some(p) => p,
-        None => return Err("no frontmost app".into()),
-    };
-
-    let tx_box = Box::new(tx.clone());
-    let user_info = Box::into_raw(tx_box) as *mut std::ffi::c_void;
-
-    unsafe {
-        let mut observer: *mut std::ffi::c_void = std::ptr::null_mut();
-        let err = AXObserverCreate(
-            pid,
-            Some(ax_observer_callback),
-            &mut observer,
-        );
-
-        if err != kAXErrorSuccess || observer.is_null() {
-            let _ = Box::from_raw(user_info);
-            return Err(format!("AXObserverCreate failed: {}", err));
-        }
-
-        let app = AXUIElementCreateApplication(pid);
-        if app.is_null() {
-            let _ = Box::from_raw(user_info);
-            return Err("AXUIElementCreateApplication returned null".into());
-        }
-
-        let notif = CFString::new("AXSelectedTextChanged");
-        let notif_ref = notif.as_concrete_TypeRef() as CFTypeRef;
-
-        let add_err = AXObserverAddNotification(
-            observer,
-            app,
-            notif_ref,
-            user_info,
-        );
-
-        release(app);
-
-        if add_err != kAXErrorSuccess {
-            let _ = Box::from_raw(user_info);
-            return Err(format!("AXObserverAddNotification failed: {}", add_err));
-        }
-
-        let source = AXObserverGetRunLoopSource(observer);
-        if source.is_null() {
-            let _ = Box::from_raw(user_info);
-            return Err("AXObserverGetRunLoopSource returned null".into());
-        }
-
-        let rl = CFRunLoop::get_current();
-        let default_mode = core_foundation::runloop::kCFRunLoopDefaultMode;
-        CFRunLoopAddSource(
-            rl.as_concrete_TypeRef() as CFTypeRef,
-            source,
-            default_mode as CFTypeRef,
-        );
-
-        // Run loop blocks this thread
-        CFRunLoop::run_current();
-    }
-
-    Ok(())
 }
 
 fn poll_fallback(running: &AtomicBool, hotkey_cooldown: &Arc<AtomicU64>, tx: &mpsc::Sender<AccessibilityEvent>) {
@@ -945,6 +986,16 @@ pub(crate) fn set_clipboard_text(text: &str) {
     }
 }
 
+/// Pure: check if selected text is long enough to be meaningful
+fn is_valid_selection(text: &str) -> bool {
+    text.trim().len() >= 3
+}
+
+/// Pure: check if candidate text differs from current
+fn is_new_text(current: &Option<String>, candidate: &str) -> bool {
+    current.as_ref().map_or(true, |prev| prev != candidate)
+}
+
 /// Save clipboard → simulate Cmd+C → read clipboard → restore clipboard.
 /// Returns the newly copied text if different from what was already on clipboard.
 pub(crate) fn read_selected_text_via_clipboard() -> Option<String> {
@@ -965,8 +1016,7 @@ pub(crate) fn read_selected_text_via_clipboard() -> Option<String> {
 
     // Return new text only if it changed
     after.filter(|text| {
-        text.trim().len() >= 3
-            && saved.as_ref().map_or(true, |s| s != text)
+        is_valid_selection(text) && is_new_text(&saved, text)
     })
 }
 
@@ -978,8 +1028,283 @@ pub(crate) fn frontmost_app_name() -> Option<String> {
         .output()
         .ok()?;
     if out.status.success() {
-        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        parse_app_name_output(&out.stdout)
     } else {
         None
+    }
+}
+
+/// Pure: parse osascript string output
+fn parse_app_name_output(output: &[u8]) -> Option<String> {
+    let s = String::from_utf8_lossy(output).trim().to_string();
+    if s.is_empty() { None } else { Some(s) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    macro_rules! key_test {
+        ($name:ident, $ch:expr, $expected:expr) => {
+            #[test]
+            fn $name() {
+                assert_eq!(char_to_key_code($ch), $expected,
+                    "char_to_key_code({:?}) should be {}", $ch, $expected);
+            }
+        };
+    }
+
+    // ── char_to_key_code: lowercase letters ──
+
+    key_test!(char_a, 'a', 0);
+    key_test!(char_b, 'b', 11);
+    key_test!(char_c, 'c', 8);
+    key_test!(char_d, 'd', 2);
+    key_test!(char_e, 'e', 14);
+    key_test!(char_f, 'f', 3);
+    key_test!(char_g, 'g', 5);
+    key_test!(char_h, 'h', 4);
+    key_test!(char_i, 'i', 34);
+    key_test!(char_j, 'j', 38);
+    key_test!(char_k, 'k', 40);
+    key_test!(char_l, 'l', 37);
+    key_test!(char_m, 'm', 46);
+    key_test!(char_n, 'n', 45);
+    key_test!(char_o, 'o', 31);
+    key_test!(char_p, 'p', 35);
+    key_test!(char_q, 'q', 12);
+    key_test!(char_r, 'r', 15);
+    key_test!(char_s, 's', 1);
+    key_test!(char_t, 't', 17);
+    key_test!(char_u, 'u', 32);
+    key_test!(char_v, 'v', 9);
+    key_test!(char_w, 'w', 13);
+    key_test!(char_x, 'x', 7);
+    key_test!(char_y, 'y', 16);
+    key_test!(char_z, 'z', 6);
+
+    // ── char_to_key_code: digits ──
+
+    key_test!(char_0, '0', 29);
+    key_test!(char_1, '1', 18);
+    key_test!(char_2, '2', 19);
+    key_test!(char_3, '3', 20);
+    key_test!(char_4, '4', 21);
+    key_test!(char_5, '5', 23);
+    key_test!(char_6, '6', 22);
+    key_test!(char_7, '7', 26);
+    key_test!(char_8, '8', 28);
+    key_test!(char_9, '9', 25);
+
+    // ── char_to_key_code: non-shift symbols ──
+
+    key_test!(char_space, ' ', 49);
+    key_test!(char_dot, '.', 47);
+    key_test!(char_comma, ',', 43);
+    key_test!(char_minus, '-', 27);
+    key_test!(char_equals, '=', 24);
+    key_test!(char_lbracket, '[', 33);
+    key_test!(char_rbracket, ']', 30);
+    key_test!(char_backslash, '\\', 42);
+    key_test!(char_semicolon, ';', 41);
+    key_test!(char_quote, '\'', 39);
+    key_test!(char_slash, '/', 44);
+    key_test!(char_backtick, '`', 50);
+    key_test!(char_newline, '\n', 36);
+    key_test!(char_tab, '\t', 48);
+
+    // ── char_to_key_code: shift-symbols ──
+
+    key_test!(char_excl, '!', 18);
+    key_test!(char_at, '@', 19);
+    key_test!(char_hash, '#', 20);
+    key_test!(char_dollar, '$', 21);
+    key_test!(char_percent, '%', 23);
+    key_test!(char_caret, '^', 22);
+    key_test!(char_ampersand, '&', 26);
+    key_test!(char_star, '*', 28);
+    key_test!(char_lparen, '(', 25);
+    key_test!(char_rparen, ')', 29);
+    key_test!(char_underscore, '_', 27);
+    key_test!(char_plus, '+', 24);
+    key_test!(char_lbrace, '{', 33);
+    key_test!(char_rbrace, '}', 30);
+    key_test!(char_pipe, '|', 42);
+    key_test!(char_colon, ':', 41);
+    key_test!(char_dquote, '"', 39);
+    key_test!(char_lt, '<', 43);
+    key_test!(char_gt, '>', 47);
+    key_test!(char_question, '?', 44);
+    key_test!(char_tilde, '~', 50);
+
+    #[test]
+    fn char_fallback_unknown() {
+        assert_eq!(char_to_key_code('😀'), 49);
+    }
+
+    #[test]
+    fn char_fallback_null() {
+        assert_eq!(char_to_key_code('\0'), 49);
+    }
+
+    // ── is_in_cooldown tests ──
+
+    #[test]
+    fn cooldown_active_within_window() {
+        assert!(is_in_cooldown(1000, 1200, 500));
+    }
+
+    #[test]
+    fn cooldown_exactly_at_boundary() {
+        assert!(!is_in_cooldown(1000, 1500, 500));
+    }
+
+    #[test]
+    fn cooldown_expired() {
+        assert!(!is_in_cooldown(1000, 2000, 500));
+    }
+
+    #[test]
+    fn cooldown_never_set() {
+        assert!(!is_in_cooldown(0, 1000, 500));
+    }
+
+    #[test]
+    fn cooldown_clock_wrap_saturating() {
+        assert!(is_in_cooldown(1000, 500, 500));
+    }
+
+    #[test]
+    fn cooldown_zero_duration() {
+        assert!(!is_in_cooldown(1000, 1100, 0));
+        assert!(!is_in_cooldown(0, 1000, 0));
+    }
+
+    // ── is_valid_selection tests ──
+
+    #[test]
+    fn valid_selection_three_chars() {
+        assert!(is_valid_selection("abc"));
+    }
+
+    #[test]
+    fn valid_selection_longer() {
+        assert!(is_valid_selection("hello world"));
+    }
+
+    #[test]
+    fn valid_selection_too_short() {
+        assert!(!is_valid_selection("ab"));
+    }
+
+    #[test]
+    fn valid_selection_empty() {
+        assert!(!is_valid_selection(""));
+    }
+
+    #[test]
+    fn valid_selection_whitespace_only() {
+        assert!(!is_valid_selection("   "));
+    }
+
+    #[test]
+    fn valid_selection_trimmed_short() {
+        assert!(!is_valid_selection("  a  "));
+    }
+
+    #[test]
+    fn valid_selection_single_char() {
+        assert!(!is_valid_selection("x"));
+    }
+
+    #[test]
+    fn valid_selection_two_chars() {
+        assert!(!is_valid_selection("xy"));
+    }
+
+    // ── is_new_text tests ──
+
+    #[test]
+    fn new_text_no_previous() {
+        assert!(is_new_text(&None, "hello"));
+    }
+
+    #[test]
+    fn new_text_different() {
+        assert!(is_new_text(&Some("hello".into()), "world"));
+    }
+
+    #[test]
+    fn new_text_same() {
+        assert!(!is_new_text(&Some("hello".into()), "hello"));
+    }
+
+    #[test]
+    fn new_text_empty_vs_none() {
+        assert!(is_new_text(&Some("".into()), "hello"));
+    }
+
+    #[test]
+    fn new_text_empty_same() {
+        assert!(!is_new_text(&Some("".into()), ""));
+    }
+
+    // ── parse_pid_output tests ──
+
+    #[test]
+    fn parse_pid_valid_with_newline() {
+        assert_eq!(parse_pid_output(b"12345\n"), Some(12345));
+    }
+
+    #[test]
+    fn parse_pid_trimmed_whitespace() {
+        assert_eq!(parse_pid_output(b"  12345  \n"), Some(12345));
+    }
+
+    #[test]
+    fn parse_pid_empty_bytes() {
+        assert_eq!(parse_pid_output(b""), None);
+    }
+
+    #[test]
+    fn parse_pid_invalid_text() {
+        assert_eq!(parse_pid_output(b"not_a_number\n"), None);
+    }
+
+    #[test]
+    fn parse_pid_newline_only() {
+        assert_eq!(parse_pid_output(b"\n"), None);
+    }
+
+    #[test]
+    fn parse_pid_overflow_value() {
+        assert_eq!(parse_pid_output(b"999999999999\n"), None);
+    }
+
+    #[test]
+    fn parse_pid_with_trailing_text() {
+        assert_eq!(parse_pid_output(b"12345extra"), None);
+    }
+
+    // ── parse_app_name_output tests ──
+
+    #[test]
+    fn parse_app_name_simple() {
+        assert_eq!(parse_app_name_output(b"Terminal\n"), Some("Terminal".into()));
+    }
+
+    #[test]
+    fn parse_app_name_with_spaces() {
+        assert_eq!(parse_app_name_output(b"Google Chrome\n"), Some("Google Chrome".into()));
+    }
+
+    #[test]
+    fn parse_app_name_empty() {
+        assert_eq!(parse_app_name_output(b""), None);
+    }
+
+    #[test]
+    fn parse_app_name_whitespace_only() {
+        assert_eq!(parse_app_name_output(b"   \n"), None);
     }
 }

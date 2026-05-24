@@ -91,6 +91,56 @@ pub fn capture_region_interactive(
     Ok(path.to_string_lossy().to_string())
 }
 
+pub fn capture_region_centered(
+    storage: &StorageLayout,
+    width: u32,
+    height: u32,
+) -> Result<String, AppError> {
+    let (cx, cy) = get_mouse_position();
+    eprintln!("[pointer] context: capture_region_centered cursor=({:.0},{:.0}) size={}x{}", cx, cy, width, height);
+
+    let x = (cx - width as f64 / 2.0).max(0.0) as i32;
+    let y = (cy - height as f64 / 2.0).max(0.0) as i32;
+
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let filename = format!("region_centered_{}.png", ts);
+    let path = storage.captures().join(&filename);
+
+    let mut cmd = std::process::Command::new("screencapture");
+    cmd.arg("-R");
+    cmd.arg(format!("{},{},{},{}", x, y, width, height));
+    cmd.arg("-x");
+    cmd.arg(&path);
+
+    let status = cmd.status().map_err(|e| {
+        eprintln!("[pointer] context: capture_region_centered -> screencapture spawn failed: {}", e);
+        AppError::new(codes::CONTEXT_CAPTURE_FAILED)
+            .message("Failed to launch screencapture")
+            .recoverable(true)
+            .debug(format!("screencapture spawn: {}", e))
+    })?;
+
+    if !status.success() {
+        eprintln!("[pointer] context: capture_region_centered -> screencapture returned status={:?}", status.code());
+        return Err(AppError::new(codes::REGION_CAPTURE_FAILED)
+            .message("Screencapture returned an error")
+            .recoverable(true));
+    }
+
+    if !path.exists() {
+        eprintln!("[pointer] context: capture_region_centered -> no file");
+        return Err(AppError::new(codes::REGION_CANCELLED)
+            .message("Capture failed")
+            .recoverable(true));
+    }
+
+    eprintln!("[pointer] context: capture_region_centered -> saved to {:?}", path);
+    Ok(path.to_string_lossy().to_string())
+}
+
 pub fn capture_text_context(mode: CaptureMode) -> Result<CapturedContext, AppError> {
     let (cursor_x, cursor_y) = get_mouse_position();
     let (app_name, bundle_id) = get_active_app();

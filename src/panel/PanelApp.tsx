@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { usePointerEvents } from "./usePointerEvents";
-import { INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
+import { useClipboardContext } from "./hooks/useClipboardContext";
+import { useTheme } from "./hooks/useTheme";
+import { createCommands, type CommandDef } from "./lib/commands";
+import { AppError, INITIAL_STATE, reducer, type ContextInfo, type Message } from "./state";
 import {
+  ClipboardCard,
+  CursorHalo,
   Header,
   ContextCard,
   StatusStrip,
@@ -12,6 +18,9 @@ import {
   EmptyState,
   Footer,
   Composer,
+  ToolApproval,
+  ToolActivity,
+  ProviderHealthBanner,
 } from "./components";
 import { FloatingBot } from "./components/FloatingBot";
 import { SetupWizard } from "./components/SetupWizard";
@@ -42,82 +51,26 @@ const SUGGESTED = [
   "Summarize",
 ];
 
-function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
-  useEffect(() => {
-    let cancelled = false;
-    let lastMtime = 0;
-
-    console.log("[pointer] useAgentResult: starting poll loop");
-
-    async function poll() {
-      try {
-        const homeDir = await invoke<string>("get_home_dir");
-        if (cancelled) return;
-        const jpath = `${homeDir}/.pointer/drawer/last-result.json`;
-
-        const mtime = await invoke<number>("check_mtime", { path: jpath });
-        if (mtime === 0 || mtime === lastMtime) return;
-        console.log("[pointer] useAgentResult: new result detected (mtime=" + mtime + ")");
-        lastMtime = mtime;
-
-        const json = await invoke<string>("read_file", { path: jpath });
-        if (!json || cancelled) return;
-        const last = JSON.parse(json);
-        if (!last.result) return;
-
-        if (cancelled) return;
-        const ctx: ContextInfo = {
-          activeApp: last.context?.activeApp ?? "Unknown",
-          cursorX: last.context?.cursorX ?? 0,
-          cursorY: last.context?.cursorY ?? 0,
-          selectedText: last.context?.selectedText ?? "",
-          regionPath: last.regionPath ?? null,
-        };
-        dispatch({ type: "SET_CONTEXT", context: ctx });
-
-        const resultText = last.result?.output ?? "";
-        if (resultText) {
-          console.log("[pointer] useAgentResult: result output_len=" + resultText.length);
-          dispatch({ type: "ADD_MESSAGE", role: "assistant", content: resultText, timestamp: Date.now() });
-        }
-
-          try {
-            const summary = await invoke<{ id: string }>("start_session", {
-              context: {
-                mode: last.regionPath ? "region" : "text",
-                activeApp: ctx.activeApp,
-                bundleId: "",
-                cursorX: ctx.cursorX,
-                cursorY: ctx.cursorY,
-                selectedText: ctx.selectedText,
-                regionPath: ctx.regionPath,
-                source: last.regionPath ? "region" : ctx.selectedText ? "selection" : "clipboard",
-                capturedAt: Math.floor(Date.now() / 1000),
-              },
-              prompt: null,
-            });
-            if (!cancelled) {
-              dispatch({ type: "SET_SESSION", sessionId: summary.id, provider: "opencode" });
-              dispatch({ type: "SET_STATUS", status: "done", statusText: "Ready" });
-            }
-          } catch (e) { console.error("[pointer] useAgentResult: start_session failed", e); }
-      } catch { /* no result yet */ }
-    }
-
-    const interval = setInterval(poll, 800);
-    poll();
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      console.log("[pointer] useAgentResult: stopping poll loop");
-    };
-  }, [dispatch]);
-}
-
 export function PanelApp() {
   const [state, dispatch] = useAppState();
   usePointerEvents(dispatch);
-  useAgentResult(dispatch);
+  useTheme();
+  const { clipboard, dismissed, dismiss } = useClipboardContext();
+
+  // Reduced transparency
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    const handler = () => {
+      if (mq.matches) {
+        document.documentElement.dataset.reducedTransparency = "";
+      } else {
+        delete document.documentElement.dataset.reducedTransparency;
+      }
+    };
+    handler();
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
 
   const params = new URLSearchParams(window.location.search);
   const windowMode = params.get("mode");
@@ -160,7 +113,7 @@ export function PanelApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         console.log("[pointer] PanelApp: ESC pressed -> toggle_mini");
-        invoke("toggle_mini").catch((e) => console.error("[pointer] PanelApp: toggle_mini failed", e));
+        invoke("toggle_mini").catch((e) => dispatch({ type: "SET_ERROR", error: e as AppError }));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -197,6 +150,20 @@ export function PanelApp() {
 
   const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
 
+  const commands = useMemo<CommandDef[] | undefined>(() => {
+    const d = dispatch as (action: unknown) => void;
+    if (windowMode === "main" || !windowMode) {
+      return createCommands(d, {
+        lastMessage: () => {
+          const msgs = state.messages;
+          const last = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+          return last?.role === "assistant" ? last.content : null;
+        },
+      });
+    }
+    return undefined;
+  }, [dispatch, state.messages, windowMode]);
+
   // Mode-specific renders (hooks are all before this point)
   if (windowMode === "suggestion") {
     return <SuggestionPopup />;
@@ -224,33 +191,55 @@ export function PanelApp() {
     : "idle";
 
   return (
-    <main
-      id="content"
-      className="visible"
-      data-panel-state={panelState}
-      aria-live="polite"
-    >
-      <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />
+    <AnimatePresence mode="wait">
+      <motion.main
+        id="content"
+        className="visible"
+        data-panel-state={panelState}
+        aria-live="polite"
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.95 }}
+        transition={{ type: "spring", damping: 30, stiffness: 300 }}
+      >
+        <CursorHalo visible={state.status === "streaming"} />
 
-      {mode === "empty" ? <EmptyState /> : null}
+        <ProviderHealthBanner />
 
-      {mode === "structured" ? (
-        <div className="structured-view">
-          {state.context ? <ContextCard context={state.context} /> : null}
+        <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />
 
-          <StatusStrip status={state.status} statusText={state.statusText} />
+        {mode === "empty" ? <EmptyState /> : null}
 
-          <MessageList messages={state.messages} status={state.status} />
+        <AnimatePresence>
+          {mode === "structured" ? (
+            <motion.div
+              className="structured-view"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              transition={{ duration: 0.2 }}
+              key="structured"
+            >
+              {state.pendingApproval ? <ToolApproval approval={state.pendingApproval} /> : null}
+              {state.toolActivity ? <ToolActivity activity={state.toolActivity} /> : null}
+              {state.context ? <ContextCard context={state.context} /> : null}
+              {clipboard && !dismissed ? (
+                <ClipboardCard text={clipboard.text} timestamp={clipboard.timestamp} truncated={clipboard.truncated} onDismiss={dismiss} />
+              ) : null}
 
-          {state.status === "done" && state.messages.length > 0 ? (
-            <SuggestedActions
-              actions={SUGGESTED.map((label) => ({ label, onAction: () => handleSuggestedAction(label) }))}
-            />
-          ) : null}
+              <StatusStrip status={state.status} statusText={state.statusText} />
 
-          {error && state.status === "error" ? (
-            <ErrorCard error={error} onRetry={handleReset} onDismiss={() => dispatch({ type: "CLEAR_ERROR" })} />
-          ) : null}
+              <MessageList messages={state.messages} status={state.status} />
+
+              {state.status === "done" && state.messages.length > 0 ? (
+                <SuggestedActions
+                  actions={SUGGESTED.map((label) => ({ label, onAction: () => handleSuggestedAction(label) }))}
+                />
+              ) : null}
+
+              {error && state.status === "error" ? (
+                <ErrorCard error={error} onRetry={handleReset} onDismiss={() => dispatch({ type: "CLEAR_ERROR" })} />
+              ) : null}
 
           <Composer
             onSend={handleSend}
@@ -262,11 +251,15 @@ export function PanelApp() {
               : state.context?.selectedText
                 ? "Ask about this selection..."
                 : "Ask Pointer..."}
+            commands={commands}
+            dispatch={dispatch as (action: unknown) => void}
           />
 
-          <Footer />
-        </div>
-      ) : null}
-    </main>
+              <Footer />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </motion.main>
+    </AnimatePresence>
   );
 }

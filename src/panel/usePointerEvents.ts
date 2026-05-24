@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
-import type { Action } from "./state";
+import type { Action, PendingApproval, ToolActivityEvent } from "./state";
 
 interface StartPayload {
   sessionId: string;
@@ -25,6 +25,23 @@ interface ErrorPayload {
   message: string;
 }
 
+interface ToolApprovalPayload {
+  toolName: string;
+  command: string;
+  arguments: Record<string, unknown>;
+}
+
+interface ToolApprovalResponsePayload {
+  toolName: string;
+  approved: boolean;
+}
+
+interface ToolActivityPayload {
+  toolName: string;
+  status: "running" | "completed" | "failed";
+  output?: string;
+}
+
 export function usePointerEvents(dispatch: React.Dispatch<Action>) {
   const unlisteners = useRef<UnlistenFn[]>([]);
 
@@ -37,6 +54,7 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
         listen<StartPayload>("pointer://provider-start", (e) => {
           if (cancelled) return;
           console.log("[pointer] event: provider-start -> session=" + e.payload.sessionId + ", provider=" + e.payload.provider);
+          dispatch({ type: "CLEAR_PENDING_APPROVAL" });
           dispatch({ type: "SET_SESSION", sessionId: e.payload.sessionId, provider: e.payload.provider });
           dispatch({ type: "SET_STATUS", status: "streaming", statusText: `Thinking via ${e.payload.provider}...` });
         }),
@@ -44,18 +62,21 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
         listen<ChunkPayload>("pointer://provider-chunk", (e) => {
           if (cancelled) return;
           console.log("[pointer] event: provider-chunk -> session=" + e.payload.sessionId + ", chunk_len=" + e.payload.chunk.length);
+          dispatch({ type: "CLEAR_PENDING_APPROVAL" });
           dispatch({ type: "APPEND_CHUNK", chunk: e.payload.chunk });
         }),
 
         listen<DonePayload>("pointer://provider-done", (e) => {
           if (cancelled) return;
           console.log("[pointer] event: provider-done -> session=" + e.payload.sessionId + ", elapsed=" + e.payload.elapsedSecs.toFixed(1) + "s");
+          dispatch({ type: "CLEAR_PENDING_APPROVAL" });
           dispatch({ type: "SET_STATUS", status: "done", statusText: `Completed in ${e.payload.elapsedSecs.toFixed(1)}s` });
         }),
 
         listen<ErrorPayload>("pointer://provider-error", (e) => {
           if (cancelled) return;
           console.log("[pointer] event: provider-error -> session=" + e.payload.sessionId + ", error=" + e.payload.error);
+          dispatch({ type: "CLEAR_PENDING_APPROVAL" });
           dispatch({
             type: "SET_ERROR",
             error: {
@@ -64,6 +85,34 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
               recoverable: true,
             },
           });
+        }),
+
+        listen<ToolApprovalPayload>("tool:approval-request", (e) => {
+          if (cancelled) return;
+          console.log("[pointer] event: tool:approval-request -> tool=" + e.payload.toolName + ", command=" + e.payload.command);
+          const pending: PendingApproval = {
+            toolName: e.payload.toolName,
+            command: e.payload.command,
+            arguments: JSON.stringify(e.payload.arguments, null, 2),
+          };
+          dispatch({ type: "SET_PENDING_APPROVAL", pendingApproval: pending });
+        }),
+
+        listen<ToolApprovalResponsePayload>("tool:approval-response", (e) => {
+          if (cancelled) return;
+          console.log("[pointer] event: tool:approval-response -> tool=" + e.payload.toolName + ", approved=" + e.payload.approved);
+          dispatch({ type: "CLEAR_PENDING_APPROVAL" });
+        }),
+
+        listen<ToolActivityPayload>("tool:activity", (e) => {
+          if (cancelled) return;
+          console.log("[pointer] event: tool:activity -> tool=" + e.payload.toolName + ", status=" + e.payload.status);
+          const activity: ToolActivityEvent = {
+            toolName: e.payload.toolName,
+            status: e.payload.status,
+            output: e.payload.output,
+          };
+          dispatch({ type: "SET_TOOL_ACTIVITY", toolActivity: activity });
         }),
 
         listen<string>("pointer://session-updated", () => {
@@ -81,10 +130,12 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
         }),
       ]);
 
-      if (!cancelled) {
-        unlisteners.current = fns;
-        console.log("[pointer] usePointerEvents: all " + fns.length + " listeners registered");
+      if (cancelled) {
+        fns.forEach(fn => fn());
+        return;
       }
+      unlisteners.current = fns;
+      console.log("[pointer] usePointerEvents: all " + fns.length + " listeners registered");
     }
 
     setup();

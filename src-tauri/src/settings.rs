@@ -7,6 +7,21 @@ use crate::storage::StorageLayout;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum TriggerMode {
+    Hotkey,
+    MouseWiggle,
+    RightClickHold,
+    Any,
+}
+
+impl Default for TriggerMode {
+    fn default() -> Self {
+        Self::Hotkey
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub active_provider: String,
     pub dock: DockMode,
@@ -23,7 +38,16 @@ pub struct AppSettings {
     pub bot_y: Option<f64>,
     #[serde(default)]
     pub setup_completed: bool,
+    #[serde(default)]
+    pub trigger_mode: TriggerMode,
+    #[serde(default = "default_wiggle_sensitivity")]
+    pub wiggle_sensitivity: u32,
+    #[serde(default = "default_right_click_delay")]
+    pub right_click_delay_ms: u32,
 }
+
+fn default_wiggle_sensitivity() -> u32 { 3 }
+fn default_right_click_delay() -> u32 { 250 }
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -39,6 +63,9 @@ impl Default for AppSettings {
             bot_x: None,
             bot_y: None,
             setup_completed: false,
+            trigger_mode: TriggerMode::default(),
+            wiggle_sensitivity: default_wiggle_sensitivity(),
+            right_click_delay_ms: default_right_click_delay(),
         }
     }
 }
@@ -52,7 +79,7 @@ pub enum DockMode {
     Floating,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Theme {
     Dark,

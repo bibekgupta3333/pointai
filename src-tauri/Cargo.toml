@@ -20,3 +20,6 @@ core-foundation = "0.10"
 objc2 = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 arboard = "3"
+keyring = "3"
+tauri-plugin-updater = "2"
+base64 = "0.22"

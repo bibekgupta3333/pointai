@@ -1,3 +1,6 @@
+pub mod export;
+pub mod truncate;
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -46,7 +49,7 @@ pub enum CaptureSource {
     Manual,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageRole {
     User,

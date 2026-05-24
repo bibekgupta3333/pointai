@@ -3,8 +3,12 @@ pub mod claude;
 pub mod codex;
 pub mod credentials;
 pub mod gemini;
+pub mod health;
+pub mod keychain;
 pub mod opencode;
+pub mod openrouter;
 pub mod process;
+pub mod router;
 pub mod runner;
 pub mod sse;
 
@@ -17,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use tauri::Emitter;
 
+use crate::context::clipboard::ClipboardPoller;
 use crate::error::AppError;
 
 // ── Types ─────────────────────────────────────────────────────────
@@ -153,12 +158,14 @@ pub struct ActiveRequest {
 
 pub struct ProviderState {
     pub active: Mutex<Option<ActiveRequest>>,
+    pub clipboard_poller: Mutex<Option<ClipboardPoller>>,
 }
 
 impl ProviderState {
     pub fn new() -> Self {
         Self {
             active: Mutex::new(None),
+            clipboard_poller: Mutex::new(None),
         }
     }
 
@@ -166,6 +173,24 @@ impl ProviderState {
         if let Ok(mut guard) = self.active.lock() {
             if let Some(req) = guard.take() {
                 req.cancel_flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub fn start_clipboard_polling(&self, app_handle: tauri::AppHandle) {
+        self.stop_clipboard_polling();
+        let poller = ClipboardPoller::start(app_handle);
+        if let Ok(mut guard) = self.clipboard_poller.lock() {
+            *guard = Some(poller);
+        }
+        eprintln!("[pointer] provider: clipboard polling started");
+    }
+
+    pub fn stop_clipboard_polling(&self) {
+        if let Ok(mut guard) = self.clipboard_poller.lock() {
+            if let Some(poller) = guard.take() {
+                poller.stop();
+                eprintln!("[pointer] provider: clipboard polling stopped");
             }
         }
     }
@@ -181,6 +206,7 @@ impl ProviderState {
     }
 
     pub fn clear_active(&self) {
+        self.stop_clipboard_polling();
         if let Ok(mut guard) = self.active.lock() {
             *guard = None;
         }
@@ -255,6 +281,7 @@ pub fn get_adapter(id: &str) -> Option<Box<dyn Provider>> {
         "chatgpt" => Some(Box::new(chatgpt::ChatGptProvider)),
         "claude" => Some(Box::new(claude::ClaudeProvider)),
         "gemini" => Some(Box::new(gemini::GeminiProvider)),
+        "openrouter" => Some(Box::new(openrouter::OpenRouterProvider)),
         _ => None,
     }
 }
@@ -341,6 +368,14 @@ pub static API_PROVIDERS: LazyLock<Vec<ApiProviderConfig>> = LazyLock::new(|| {
             supports_session: false,
             supports_agent: false,
             models: &gemini::MODELS,
+        },
+        ApiProviderConfig {
+            id: "openrouter",
+            label: "OpenRouter",
+            supports_images: true,
+            supports_session: true,
+            supports_agent: true,
+            models: &openrouter::MODELS,
         },
     ]
 });
@@ -464,6 +499,7 @@ mod tests {
         assert!(get_adapter("chatgpt").is_some());
         assert!(get_adapter("claude").is_some());
         assert!(get_adapter("gemini").is_some());
+        assert!(get_adapter("openrouter").is_some());
     }
 
     #[test]

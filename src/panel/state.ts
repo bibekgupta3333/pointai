@@ -8,6 +8,12 @@ export interface ContextInfo {
   regionPath: string | null;
 }
 
+export interface PendingApproval {
+  toolName: string;
+  command: string;
+  arguments: string;
+}
+
 export interface AppError {
   code: string;
   message: string;
@@ -21,6 +27,12 @@ export interface Message {
   timestamp: number;
 }
 
+export interface ToolActivityEvent {
+  toolName: string;
+  status: "running" | "completed" | "failed";
+  output?: string;
+}
+
 export interface AppState {
   status: SessionStatus;
   sessionId: string | null;
@@ -29,6 +41,8 @@ export interface AppState {
   messages: Message[];
   error: AppError | null;
   statusText: string;
+  pendingApproval: PendingApproval | null;
+  toolActivity: ToolActivityEvent | null;
 }
 
 export const INITIAL_STATE: AppState = {
@@ -39,6 +53,8 @@ export const INITIAL_STATE: AppState = {
   messages: [],
   error: null,
   statusText: "Ready",
+  pendingApproval: null,
+  toolActivity: null,
 };
 
 export type Action =
@@ -50,7 +66,10 @@ export type Action =
   | { type: "SET_ERROR"; error: AppError }
   | { type: "CLEAR_ERROR" }
   | { type: "RESET" }
-  | { type: "REPLAY_SESSION"; sessionId: string; provider: string; context: ContextInfo; messages: Message[]; };
+  | { type: "REPLAY_SESSION"; sessionId: string; provider: string; context: ContextInfo; messages: Message[]; }
+  | { type: "SET_PENDING_APPROVAL"; pendingApproval: PendingApproval }
+  | { type: "CLEAR_PENDING_APPROVAL" }
+  | { type: "SET_TOOL_ACTIVITY"; toolActivity: ToolActivityEvent | null };
 
 export function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -90,6 +109,12 @@ export function reducer(state: AppState, action: Action): AppState {
         statusText: "Ready",
         error: null,
       };
+    case "SET_PENDING_APPROVAL":
+      return { ...state, pendingApproval: action.pendingApproval };
+    case "CLEAR_PENDING_APPROVAL":
+      return { ...state, pendingApproval: null };
+    case "SET_TOOL_ACTIVITY":
+      return { ...state, toolActivity: action.toolActivity };
     case "RESET":
       return { ...INITIAL_STATE };
     default:

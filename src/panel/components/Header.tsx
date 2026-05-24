@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ProviderSelector } from "./ProviderSelector";
 import { ApiKeyInput } from "./ApiKeyInput";
 import { ModelPicker } from "./ModelPicker";
+import { TriggerModeSelector } from "./TriggerModeSelector";
+import { ThemeSelector } from "./ThemeSelector";
 import type { SessionStatus } from "../state";
 
 interface HeaderProps {
@@ -114,6 +116,12 @@ export function Header({ provider, status, onReset }: HeaderProps) {
                   <ApiKeyInput providerId={provider ?? ""} />
                   {provider ? <ModelPicker providerId={provider} /> : null}
                 </div>
+              </div>
+              <div className="settings-section">
+                <TriggerModeSelector />
+              </div>
+              <div className="settings-section">
+                <ThemeSelector />
               </div>
             </div>
           </div>
