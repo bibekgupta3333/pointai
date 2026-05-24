@@ -44,8 +44,10 @@ interface ToolActivityPayload {
 
 export function usePointerEvents(dispatch: React.Dispatch<Action>) {
   const unlisteners = useRef<UnlistenFn[]>([]);
+  const isMain = !new URLSearchParams(window.location.search).get("mode");
 
   useEffect(() => {
+    if (!isMain) return;
     let cancelled = false;
     console.log("[pointer] usePointerEvents: setting up event listeners");
 
@@ -145,5 +147,5 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
       console.log("[pointer] usePointerEvents: cleaning up " + unlisteners.current.length + " listeners");
       unlisteners.current.forEach((fn) => fn());
     };
-  }, [dispatch]);
+  }, [dispatch, isMain]);
 }

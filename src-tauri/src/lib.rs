@@ -37,9 +37,9 @@ use commands::{
 use suggestion::commands::{execute_suggestion, get_suggestion_data, handle_text_selection, trigger_selection_via_clipboard, SuggestionState};
 
 use window::{
-    create_bot_window, create_main_window, create_setup_window, ensure_visible, focus_main_panel,
-    get_screen_size_cmd, get_window_position, get_window_visibility, hide_bot, save_window_state,
-    set_window_position, show_bot, toggle_bot, toggle_mini, LaunchOptions,
+    create_main_window, create_setup_window, ensure_visible, focus_main_panel,
+    get_screen_size_cmd, get_window_position, get_window_visibility, save_window_state,
+    set_window_position, toggle_mini, LaunchOptions,
 };
 
 pub fn run() {
@@ -84,10 +84,6 @@ pub fn run() {
             match create_main_window(app, launch_options) {
                 Ok(_) => eprintln!("[pointer] setup: main window created"),
                 Err(e) => eprintln!("[pointer] setup: main window create failed: {}", e),
-            }
-            match create_bot_window(app) {
-                Ok(_) => eprintln!("[pointer] setup: bot window created"),
-                Err(e) => eprintln!("[pointer] setup: BOT create failed: {}", e),
             }
 
             let shortcut = Shortcut::new(Some(Modifiers::ALT), Code::Space);
@@ -146,7 +142,7 @@ pub fn run() {
             open_system_settings,
             // Window
             set_window_position, toggle_mini, get_screen_size_cmd, get_window_position,
-            toggle_bot, focus_main_panel, show_bot, hide_bot, save_window_state,
+            focus_main_panel, save_window_state,
             ensure_visible, get_window_visibility,
             // Accessibility
             get_frontmost_pid, get_selected_text_cmd, get_selection_bounds_cmd,

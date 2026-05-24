@@ -127,12 +127,15 @@ pub fn start_session(
 pub fn replay_last_session() -> Result<Session, AppError> {
     eprintln!("[pointer] command: replay_last_session");
     let storage = StorageLayout::new();
-    let result = session::load_last_session(&storage);
-    match &result {
-        Ok(s) => eprintln!("[pointer] command: replay_last_session -> id={}, mode={:?}", s.id, s.mode),
-        Err(e) => eprintln!("[pointer] command: replay_last_session -> error: {}", e),
+    let session = session::load_last_session(&storage)?;
+    if session.messages.is_empty() {
+        eprintln!("[pointer] command: replay_last_session -> empty session, skipping");
+        return Err(AppError::new(codes::SESSION_NOT_FOUND)
+            .message("Empty session")
+            .recoverable(true));
     }
-    result
+    eprintln!("[pointer] command: replay_last_session -> id={}, mode={:?}, msgs={}", session.id, session.mode, session.messages.len());
+    Ok(session)
 }
 
 #[tauri::command]

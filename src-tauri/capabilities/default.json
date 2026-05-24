@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "windows": ["main", "bot"],
+  "windows": ["main", "suggestion-popup", "edit-toast", "setup"],
   "permissions": [
     "core:default",
     "core:window:default",
@@ -11,6 +11,8 @@
     "core:window:allow-set-position",
     "core:window:allow-set-size",
     "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-hide",
     "core:event:default",
     "core:event:allow-listen",
     "core:event:allow-emit",

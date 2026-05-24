@@ -258,7 +258,6 @@ pub fn selected_text_impl(pid: i32) -> Result<Option<String>, String> {
             release(focused);
             if let Ok(Some(ref text)) = result {
                 if !text.trim().is_empty() {
-                    eprintln!("[pointer] text: strat1 found '{}...'", &text[..text.len().min(60)]);
                     release(app);
                     return result;
                 }

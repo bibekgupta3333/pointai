@@ -37,6 +37,7 @@ export function SuggestionPopup() {
   const hideTimer = useRef<number | null>(null);
   const debounceTimer = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const unlistenRef = useRef<(() => void) | null>(null);
 
   // Auto-resize window to fit content
   const resizeToContent = useCallback(() => {
@@ -57,7 +58,20 @@ export function SuggestionPopup() {
     let cancelled = false;
 
     (async () => {
-      // Poll for suggestion data (avoids race condition where event fires before mount)
+      // Set up event listener FIRST so we never miss suggestion-show events
+      const cleanup = await listen<ShowEvent>("pointer://suggestion-show", (event) => {
+        if (cancelled) return;
+        console.log("[pointer] SuggestionPopup: received suggestion-show event -> " + (event.payload.suggestions?.length ?? 0) + " suggestions");
+        setSuggestions(event.payload.suggestions ?? []);
+        setSelectedText(event.payload.selectedText ?? "");
+        setActiveChip(null);
+        setDoneChip(null);
+      });
+
+      if (cancelled) { cleanup(); return; }
+      unlistenRef.current = cleanup;
+
+      // Poll for suggestion data (catches data that was set before event listener was ready)
       for (let i = 0; i < 15; i++) {
         if (cancelled) return;
         try {
@@ -78,16 +92,6 @@ export function SuggestionPopup() {
         await new Promise(r => setTimeout(r, 100));
       }
 
-      // Fallback: also listen for event (backward compatibility)
-      const cleanup = await listen<ShowEvent>("pointer://suggestion-show", (event) => {
-        if (cancelled) return;
-        console.log("[pointer] SuggestionPopup: received suggestion-show event -> " + (event.payload.suggestions?.length ?? 0) + " suggestions");
-        setSuggestions(event.payload.suggestions ?? []);
-        setSelectedText(event.payload.selectedText ?? "");
-        setActiveChip(null);
-        setDoneChip(null);
-      });
-
       if (!cancelled) {
         try {
           const p = await invoke<number>("get_frontmost_pid");
@@ -99,6 +103,8 @@ export function SuggestionPopup() {
 
     return () => {
       cancelled = true;
+      unlistenRef.current?.();
+      unlistenRef.current = null;
       console.log("[pointer] SuggestionPopup: unmounting");
     };
   }, []);

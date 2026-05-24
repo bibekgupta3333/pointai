@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
@@ -12,16 +12,21 @@ use crate::provider::{self, ProviderKind};
 use super::{compute_suggestions, SuggestionRequest, SuggestionResponse};
 
 const SUGGESTION_POPUP_LABEL: &str = "suggestion-popup";
+const SUGGESTION_COOLDOWN_MS: u64 = 500;
 
 /// Managed state for hotkey-triggered suggestion data.
 /// Popup polls this on mount (avoids race condition with event emission).
 pub struct SuggestionState {
     pub data: Arc<Mutex<Option<SuggestionResponse>>>,
+    pub last_suggestion_ms: Arc<AtomicU64>,
 }
 
 impl SuggestionState {
     pub fn new() -> Self {
-        Self { data: Arc::new(Mutex::new(None)) }
+        Self {
+            data: Arc::new(Mutex::new(None)),
+            last_suggestion_ms: Arc::new(AtomicU64::new(0)),
+        }
     }
     pub fn set(&self, response: SuggestionResponse) {
         if let Ok(mut guard) = self.data.lock() {
@@ -34,6 +39,20 @@ impl SuggestionState {
         } else {
             None
         }
+    }
+    /// Returns true if the suggestion cooldown period has elapsed
+    /// and updates the cooldown timestamp.
+    fn check_cooldown(&self) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let last = self.last_suggestion_ms.load(Ordering::SeqCst);
+        if now.saturating_sub(last) < SUGGESTION_COOLDOWN_MS {
+            return false;
+        }
+        self.last_suggestion_ms.store(now, Ordering::SeqCst);
+        true
     }
 }
 
@@ -77,7 +96,8 @@ fn cursor_position_bounds() -> Option<crate::accessibility::SelectionBounds> {
 
 // ── Commands ────────────────────────────────────────────────────
 
-/// Called when user selects text. Reads selection, classifies, opens popup.
+/// Called when user selects text. Reads selection, classifies (no popup).
+/// Popup is only shown on explicit hotkey (trigger_selection_via_clipboard).
 #[tauri::command]
 pub fn handle_text_selection(
     app_handle: AppHandle,
@@ -85,6 +105,12 @@ pub fn handle_text_selection(
     suggestion_state: tauri::State<'_, SuggestionState>,
 ) -> Result<SuggestionResponse, AppError> {
     eprintln!("[pointer] suggestion: handle_text_selection");
+    if !suggestion_state.check_cooldown() {
+        eprintln!("[pointer] suggestion: handle_text_selection -> cooldown active, skipping");
+        return Err(AppError::new("COOLDOWN")
+            .message("Suggestion cooldown active")
+            .recoverable(true));
+    }
     let pid = state
         .provider
         .frontmost_pid()
@@ -125,10 +151,13 @@ pub fn handle_text_selection(
 
     eprintln!("[pointer] suggestion: handle_text_selection -> text({}b) from pid={}", text.len(), pid);
 
-    let bounds = match state.provider.selection_bounds(pid) {
-        Ok(Some(b)) => b,
-        _ => fallback_bounds(&app_handle),
-    };
+    // Use cursor position (screen coordinates) first, then AX selection bounds
+    // (may be in local element coords), then screen center as fallback.
+    let bounds = cursor_position_bounds()
+        .or_else(|| {
+            state.provider.selection_bounds(pid).ok().flatten()
+        })
+        .unwrap_or_else(|| fallback_bounds(&app_handle));
 
     let request = SuggestionRequest {
         pid,
@@ -138,9 +167,7 @@ pub fn handle_text_selection(
     };
 
     let response = compute_suggestions(&request, screen_size(&app_handle));
-    eprintln!("[pointer] suggestion: compute -> {} suggestions at ({:.0},{:.0})", response.suggestions.len(), response.popup_x, response.popup_y);
-
-    let _ = show_suggestion_window(&app_handle, &response, &suggestion_state);
+    eprintln!("[pointer] suggestion: compute -> {} suggestions", response.suggestions.len());
 
     Ok(response)
 }
@@ -153,6 +180,12 @@ pub fn trigger_selection_via_clipboard(
     suggestion_state: tauri::State<'_, SuggestionState>,
 ) -> Result<SuggestionResponse, AppError> {
     eprintln!("[pointer] suggestion: trigger_selection_via_clipboard");
+    if !suggestion_state.check_cooldown() {
+        eprintln!("[pointer] suggestion: trigger -> cooldown active, skipping");
+        return Err(AppError::new("COOLDOWN")
+            .message("Suggestion cooldown active")
+            .recoverable(true));
+    }
     let pid = state.provider.frontmost_pid()
         .or_else(|| accessibility::macos::frontmost_pid_impl())
         .ok_or_else(|| {

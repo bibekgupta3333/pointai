@@ -14,8 +14,6 @@ const MINI_WIDTH: f64 = 180.0;
 const MINI_HEIGHT: f64 = 48.0;
 
 const WINDOW_LABEL: &str = "main";
-const BOT_LABEL: &str = "bot";
-const BOT_SIZE: f64 = 44.0;
 
 /// ── Monitor coordinate helpers ───────────────────────────────────────
 
@@ -298,9 +296,6 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 eprintln!("[pointer] MAIN: close requested, hiding instead");
                 api.prevent_close();
-                if let Some(bot) = handle.get_webview_window(BOT_LABEL) {
-                    let _ = bot.show();
-                }
                 if let Some(panel) = handle.get_webview_window(WINDOW_LABEL) {
                     let _ = panel.hide();
                 }
@@ -312,53 +307,65 @@ pub fn create_main_window(app: &App, options: LaunchOptions) -> tauri::Result<()
     Ok(())
 }
 
-/// ── Floating bot window ──────────────────────────────────────────────
-pub fn create_bot_window(app: &App) -> tauri::Result<()> {
-    eprintln!("[pointer] BOT: creating window");
+#[tauri::command]
+pub fn save_window_state(app_handle: AppHandle) -> Result<(), AppError> {
+    eprintln!("[pointer] command: save_window_state");
+    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
+        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
+    })?;
+    let pos = window.outer_position().map_err(|e| {
+        AppError::new(codes::WINDOW_OPERATION_FAILED).debug(e.to_string())
+    })?;
     let storage = crate::storage::StorageLayout::new();
-    let settings = AppSettings::load(&storage).unwrap_or_default();
+    if let Ok(mut s) = AppSettings::load(&storage) {
+        s.window_x = Some(pos.x as f64);
+        s.window_y = Some(pos.y as f64);
+        let _ = s.save(&storage);
+    }
+    eprintln!("[pointer] command: save_window_state -> ({}, {})", pos.x, pos.y);
+    Ok(())
+}
 
-    let (bx_global, by_global) = match (settings.bot_x, settings.bot_y) {
-        (Some(x), Some(y)) => (x, y),
-        _ => {
-            let cursor_global = get_mouse_position();
-            let (_mon, mf) = resolve_target_monitor(app.handle(), cursor_global);
-            let local_x = mf.width - BOT_SIZE - 24.0;
-            let local_y = (mf.height - BOT_SIZE) / 2.0;
-            let global = mf.local_to_global((local_x, local_y));
-            eprintln!(
-                "[pointer] BOT: default local=({:.0},{:.0}) global=({:.0},{:.0}) monitor={:.0}x{:.0}",
-                local_x, local_y, global.0, global.1, mf.width, mf.height
-            );
-            global
-        }
-    };
+#[tauri::command]
+pub fn ensure_visible(app_handle: AppHandle) -> Result<(), AppError> {
+    eprintln!("[pointer] command: ensure_visible");
+    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
+        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
+    })?;
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.set_focus();
+        eprintln!("[pointer] command: ensure_visible -> already visible, focused");
+    } else {
+        let _ = window.show();
+        let _ = window.set_focus();
+        eprintln!("[pointer] command: ensure_visible -> shown and focused");
+    }
+    Ok(())
+}
 
-    eprintln!("[pointer] BOT: at global=({:.0},{:.0})", bx_global, by_global);
+#[tauri::command]
+pub fn get_window_visibility(app_handle: AppHandle) -> Result<bool, AppError> {
+    eprintln!("[pointer] command: get_window_visibility");
+    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
+        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
+    })?;
+    let visible = window.is_visible().unwrap_or(false);
+    eprintln!("[pointer] command: get_window_visibility -> {}", visible);
+    Ok(visible)
+}
 
-    let window = WebviewWindowBuilder::new(app, BOT_LABEL, WebviewUrl::App("index.html?mode=bot".into()))
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .resizable(false)
-        .inner_size(BOT_SIZE, BOT_SIZE)
-        .position(bx_global, by_global)
-        .visible(true)
-        .build()?;
-
-    let _label = BOT_LABEL.to_string();
-    window.on_window_event(move |event| {
-        if let tauri::WindowEvent::Moved(pos) = event {
-            eprintln!("[pointer] BOT: moved to ({}, {})", pos.x, pos.y);
-            let storage = crate::storage::StorageLayout::new();
-            if let Ok(mut s) = AppSettings::load(&storage) {
-                s.bot_x = Some(pos.x as f64);
-                s.bot_y = Some(pos.y as f64);
-                let _ = s.save(&storage);
-            }
-        }
-    });
-
+/// Show and focus the main panel.
+#[tauri::command]
+pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), AppError> {
+    eprintln!("[pointer] command: focus_main_panel");
+    if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        eprintln!("[pointer] command: focus_main_panel -> main shown+focused");
+    } else {
+        eprintln!("[pointer] command: focus_main_panel -> main window not found");
+        return Err(AppError::new(codes::WINDOW_NOT_FOUND).message("Main window not available").recoverable(true));
+    }
     Ok(())
 }
 
@@ -387,54 +394,6 @@ pub fn create_setup_window(app: &App) -> tauri::Result<()> {
         .build()?;
 
     eprintln!("[pointer] SETUP: created 360x420");
-    Ok(())
-}
-
-/// Toggle bot window visibility.
-#[tauri::command]
-pub fn toggle_bot(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: toggle_bot");
-    if let Some(window) = app_handle.get_webview_window(BOT_LABEL) {
-        let _ = window.hide();
-        eprintln!("[pointer] command: toggle_bot -> hidden");
-        Ok(())
-    } else {
-        eprintln!("[pointer] command: toggle_bot -> bot window not found");
-        Err(AppError::new(codes::WINDOW_NOT_FOUND).message("Bot window not found").recoverable(true))
-    }
-}
-
-/// Show and focus the main panel, hide the bot.
-#[tauri::command]
-pub fn focus_main_panel(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: focus_main_panel");
-    if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
-        let _ = window.show();
-        let _ = window.set_focus();
-        eprintln!("[pointer] command: focus_main_panel -> main shown+focused");
-    } else {
-        eprintln!("[pointer] command: focus_main_panel -> main window not found");
-        return Err(AppError::new(codes::WINDOW_NOT_FOUND).message("Main window not available").recoverable(true));
-    }
-    if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
-        let _ = bot.hide();
-        eprintln!("[pointer] command: focus_main_panel -> bot hidden");
-    }
-    Ok(())
-}
-
-/// Show the bot and hide the main panel.
-#[tauri::command]
-pub fn show_bot(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: show_bot");
-    let bot = app_handle.get_webview_window(BOT_LABEL).ok_or_else(|| {
-        AppError::new(codes::WINDOW_NOT_FOUND).message("Bot window not found").recoverable(true)
-    })?;
-    let _ = bot.show();
-    if let Some(window) = app_handle.get_webview_window(WINDOW_LABEL) {
-        let _ = window.hide();
-    }
-    eprintln!("[pointer] command: show_bot -> done");
     Ok(())
 }
 
@@ -539,63 +498,6 @@ pub fn get_window_position(app_handle: AppHandle) -> Result<(f64, f64), AppError
         .map_err(|e| AppError::new(codes::WINDOW_OPERATION_FAILED).debug(e.to_string()))?;
     eprintln!("[pointer] command: get_window_position -> ({}, {})", pos.x, pos.y);
     Ok((pos.x as f64, pos.y as f64))
-}
-
-#[tauri::command]
-pub fn hide_bot(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: hide_bot");
-    if let Some(bot) = app_handle.get_webview_window(BOT_LABEL) {
-        let _ = bot.hide();
-        eprintln!("[pointer] command: hide_bot -> bot hidden");
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn save_window_state(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: save_window_state");
-    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
-        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
-    })?;
-    let pos = window.outer_position().map_err(|e| {
-        AppError::new(codes::WINDOW_OPERATION_FAILED).debug(e.to_string())
-    })?;
-    let storage = crate::storage::StorageLayout::new();
-    if let Ok(mut s) = AppSettings::load(&storage) {
-        s.window_x = Some(pos.x as f64);
-        s.window_y = Some(pos.y as f64);
-        let _ = s.save(&storage);
-    }
-    eprintln!("[pointer] command: save_window_state -> ({}, {})", pos.x, pos.y);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn ensure_visible(app_handle: AppHandle) -> Result<(), AppError> {
-    eprintln!("[pointer] command: ensure_visible");
-    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
-        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
-    })?;
-    if window.is_visible().unwrap_or(false) {
-        let _ = window.set_focus();
-        eprintln!("[pointer] command: ensure_visible -> already visible, focused");
-    } else {
-        let _ = window.show();
-        let _ = window.set_focus();
-        eprintln!("[pointer] command: ensure_visible -> shown and focused");
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn get_window_visibility(app_handle: AppHandle) -> Result<bool, AppError> {
-    eprintln!("[pointer] command: get_window_visibility");
-    let window = app_handle.get_webview_window(WINDOW_LABEL).ok_or_else(|| {
-        AppError::new(codes::WINDOW_NOT_FOUND).message("Window not found").recoverable(true)
-    })?;
-    let visible = window.is_visible().unwrap_or(false);
-    eprintln!("[pointer] command: get_window_visibility -> {}", visible);
-    Ok(visible)
 }
 
 /// ── Tests ────────────────────────────────────────────────────────────
@@ -811,6 +713,5 @@ mod tests {
     fn test_screen_size_fallback_constants() {
         assert_eq!(PANEL_WIDTH, 440.0);
         assert_eq!(PANEL_HEIGHT, 600.0);
-        assert_eq!(BOT_SIZE, 44.0);
     }
 }

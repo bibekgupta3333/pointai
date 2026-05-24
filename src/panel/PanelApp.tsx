@@ -22,7 +22,6 @@ import {
   ToolActivity,
   ProviderHealthBanner,
 } from "./components";
-import { FloatingBot } from "./components/FloatingBot";
 import { SetupWizard } from "./components/SetupWizard";
 import { SuggestionPopup } from "./components/SuggestionPopup";
 import { EditToast } from "./components/EditToast";
@@ -167,10 +166,6 @@ export function PanelApp() {
   // Mode-specific renders (hooks are all before this point)
   if (windowMode === "suggestion") {
     return <SuggestionPopup />;
-  }
-
-  if (windowMode === "bot") {
-    return <FloatingBot />;
   }
 
   if (windowMode === "setup") {

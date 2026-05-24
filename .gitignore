@@ -9,3 +9,4 @@ panel/*.app
 
 # Updater signing key (keep secret)
 .tauri/
+pointai/

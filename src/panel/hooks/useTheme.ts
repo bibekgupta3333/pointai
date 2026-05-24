@@ -61,8 +61,10 @@ export function useTheme() {
   const [theme, setTheme] = useState<Theme>("dark");
   const unlistenRef = useRef<(() => void) | null>(null);
   const cancelledRef = useRef(false);
+  const isMain = !new URLSearchParams(window.location.search).get("mode");
 
   useEffect(() => {
+    if (!isMain) return;
     cancelledRef.current = false;
 
     (async () => {
@@ -85,7 +87,7 @@ export function useTheme() {
       unlistenRef.current?.();
       unlistenRef.current = null;
     };
-  }, []);
+  }, [isMain]);
 
   useEffect(() => {
     function apply() {
