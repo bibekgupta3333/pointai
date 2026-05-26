@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
 
 interface SuggestionData {
   category: string;
@@ -34,17 +31,15 @@ export function SuggestionPopup() {
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [doneChip, setDoneChip] = useState<string | null>(null);
   const hideTimer = useRef<number | null>(null);
-  const debounceTimer = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const api = window.electronAPI!;
 
-  // Auto-resize window to fit content
-  const resizeToContent = useCallback(() => {
+  const resizeWindow = useCallback(() => {
     const el = contentRef.current;
     if (!el) return;
     const height = Math.max(60, el.scrollHeight + 4);
-    const win = getCurrentWindow();
-    win.setSize(new PhysicalSize(420, height)).catch((e) => console.error("[pointer] SuggestionPopup: resize failed", e));
-  }, []);
+    api.setWindowSize(420, height).catch(() => {});
+  }, [api]);
 
   useEffect(() => {
     console.log("[pointer] SuggestionPopup: mounted");
@@ -56,11 +51,10 @@ export function SuggestionPopup() {
     let cancelled = false;
 
     (async () => {
-      // Poll for suggestion data (avoids race condition where event fires before mount)
       for (let i = 0; i < 15; i++) {
         if (cancelled) return;
         try {
-          const data = await invoke<any>("get_suggestion_data");
+          const data = await api.getSuggestionData();
           if (data) {
             console.log("[pointer] SuggestionPopup: got data from poll (attempt " + (i + 1) + "/15) -> " + (data.suggestions?.length ?? 0) + " suggestions");
             setSuggestions(data.suggestions ?? []);
@@ -77,22 +71,24 @@ export function SuggestionPopup() {
         await new Promise(r => setTimeout(r, 100));
       }
 
-      // Fallback: also listen for event (backward compatibility)
-      const cleanup = await listen<ShowEvent>("pointer://suggestion-show", (event) => {
+      const cleanup = api.on("pointer://suggestion-show", (...args: any[]) => {
         if (cancelled) return;
-        console.log("[pointer] SuggestionPopup: received suggestion-show event -> " + (event.payload.suggestions?.length ?? 0) + " suggestions");
-        setSuggestions(event.payload.suggestions ?? []);
-        setSelectedText(event.payload.selectedText ?? "");
+        const event = args[0] as ShowEvent;
+        if (!event) return;
+        console.log("[pointer] SuggestionPopup: received suggestion-show event -> " + (event.suggestions?.length ?? 0) + " suggestions");
+        setSuggestions(event.suggestions ?? []);
+        setSelectedText(event.selectedText ?? "");
         setActiveChip(null);
         setDoneChip(null);
       });
 
       if (!cancelled) {
         try {
-          const p = await invoke<number>("get_frontmost_pid");
+          const p = await api.getFrontmostPid();
           setPid(p);
           console.log("[pointer] SuggestionPopup: got frontmost pid=" + p);
-        } catch (e) { console.error("[pointer] SuggestionPopup: get_frontmost_pid failed", e); }
+        } catch (e) { console.error("[pointer] SuggestionPopup: getFrontmostPid failed", e); }
+        return cleanup;
       }
     })();
 
@@ -100,20 +96,19 @@ export function SuggestionPopup() {
       cancelled = true;
       console.log("[pointer] SuggestionPopup: unmounting");
     };
-  }, []);
+  }, [api]);
 
-  // Resize after suggestions/text change
   useEffect(() => {
     if (suggestions.length > 0 || selectedText) {
-      requestAnimationFrame(resizeToContent);
+      requestAnimationFrame(resizeWindow);
     }
-  }, [suggestions, selectedText, resizeToContent]);
+  }, [suggestions, selectedText, resizeWindow]);
 
   const handleAction = useCallback(async (chip: SuggestionData) => {
     console.log("[pointer] SuggestionPopup: chip click -> category=" + chip.category + ", isEdit=" + chip.isEditAction);
     setActiveChip(chip.category);
     try {
-      await invoke("execute_suggestion", {
+      await api.executeSuggestion({
         pid,
         promptTemplate: chip.promptTemplate,
         selectedText,
@@ -122,54 +117,47 @@ export function SuggestionPopup() {
       console.log("[pointer] SuggestionPopup: execute_suggestion succeeded for " + chip.category);
       setDoneChip(chip.category);
       setTimeout(() => {
-        const win = getCurrentWindow();
-        win.hide().catch(() => {});
+        api.hideWindow().catch(() => {});
       }, 400);
     } catch (e) {
       console.error("[pointer] SuggestionPopup: execute_suggestion failed", e);
-      const win = getCurrentWindow();
-      win.hide().catch(() => {});
+      api.hideWindow().catch(() => {});
     }
-  }, [pid, selectedText]);
+  }, [pid, selectedText, api]);
 
   const handleAskPointer = useCallback(async () => {
     console.log("[pointer] SuggestionPopup: ask pointer clicked");
     try {
-      await invoke("execute_suggestion", {
+      await api.executeSuggestion({
         pid,
         promptTemplate: "",
         selectedText,
         isEditAction: false,
       });
     } catch (e) { console.error("[pointer] SuggestionPopup: execute_suggestion failed", e); }
-    const win = getCurrentWindow();
-    win.hide().catch(() => {});
-  }, [pid, selectedText]);
+    api.hideWindow().catch(() => {});
+  }, [pid, selectedText, api]);
 
-  // Auto-hide after 10s if no interaction
   useEffect(() => {
     if (suggestions.length > 0) {
       hideTimer.current = window.setTimeout(() => {
-        const win = getCurrentWindow();
-        win.hide().catch(() => {});
+        api.hideWindow().catch(() => {});
       }, 10000);
       return () => {
         if (hideTimer.current !== null) clearTimeout(hideTimer.current);
       };
     }
-  }, [suggestions]);
+  }, [suggestions, api]);
 
-  // Esc to hide
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        const win = getCurrentWindow();
-        win.hide().catch(() => {});
+        api.hideWindow().catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [api]);
 
   const hasContent = suggestions.length > 0 || selectedText.length > 0;
 

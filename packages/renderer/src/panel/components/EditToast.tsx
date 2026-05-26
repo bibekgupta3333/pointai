@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 interface ToastPayload {
   message: string;
@@ -8,27 +6,25 @@ interface ToastPayload {
 
 export function EditToast() {
   const [message, setMessage] = useState<string | null>(null);
-  const win = getCurrentWindow();
+  const api = window.electronAPI!;
 
   useEffect(() => {
     console.log("[pointer] EditToast: mounted");
-    let cleanup: (() => void) | undefined;
-
-    (async () => {
-      cleanup = await listen<ToastPayload>("pointer://edit-toast", (event) => {
-        console.log("[pointer] EditToast: received -> " + event.payload.message);
-        setMessage(event.payload.message);
-        setTimeout(() => {
-          win.hide().catch(() => {});
-        }, 2000);
-      });
-    })();
+    const cleanup = api.on("pointer://edit-toast", (...args: any[]) => {
+      const event = args[0] as ToastPayload;
+      if (!event) return;
+      console.log("[pointer] EditToast: received -> " + event.message);
+      setMessage(event.message);
+      setTimeout(() => {
+        api.hideWindow().catch(() => {});
+      }, 2000);
+    });
 
     return () => {
       console.log("[pointer] EditToast: unmounting");
-      cleanup?.();
+      cleanup();
     };
-  }, [win]);
+  }, [api]);
 
   if (!message) return null;
 

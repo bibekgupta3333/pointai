@@ -4,3 +4,7 @@ packages:
 
 onlyBuiltDependencies:
   - electron
+  - esbuild
+  - keytar
+  - robotjs
+  - electron-winstaller

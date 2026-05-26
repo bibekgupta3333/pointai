@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export function FloatingBot() {
-  const win = getCurrentWindow();
   const ref = useRef<HTMLDivElement>(null);
   const lastClick = useRef(0);
+  const api = window.electronAPI!;
 
   useEffect(() => {
     console.log("[pointer] FloatingBot: mounted");
@@ -15,7 +13,7 @@ export function FloatingBot() {
     const onDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest("button")) return;
-      try { win.startDragging(); } catch (e) { console.error("[pointer] FloatingBot: drag failed", e); }
+      api.startDrag().catch(() => {});
     };
 
     el.addEventListener("mousedown", onDown);
@@ -23,25 +21,25 @@ export function FloatingBot() {
       console.log("[pointer] FloatingBot: unmounting");
       el.removeEventListener("mousedown", onDown);
     };
-  }, [win]);
+  }, [api]);
 
   const handleClick = useCallback(() => {
     const now = Date.now();
     if (now - lastClick.current > 0 && now - lastClick.current < 400) {
       console.log("[pointer] FloatingBot: double-click -> focus_main_panel");
-      invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
+      api.focusMainPanel().catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
     } else {
       console.log("[pointer] FloatingBot: single-click -> focus_main_panel");
-      invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
+      api.focusMainPanel().catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
     }
     lastClick.current = now;
-  }, []);
+  }, [api]);
 
   const handleContext = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     console.log("[pointer] FloatingBot: context-menu -> focus_main_panel");
-    invoke("focus_main_panel").catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
-  }, []);
+    api.focusMainPanel().catch((e) => console.error("[pointer] FloatingBot: focus failed", e));
+  }, [api]);
 
   return (
     <div

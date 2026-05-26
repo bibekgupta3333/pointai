@@ -9,6 +9,8 @@
     "start": "opencode pointer",
     "dev": "opencode",
     "tauri": "tauri",
+    "dev:electron": "(pnpm -w vite --port 1420 & sleep 2) && pnpm --filter @pointer/desktop dev",
+    "build:electron": "pnpm --filter @pointer/renderer build",
     "panel:clean": "pkill -f pointer-panel 2>/dev/null; lsof -ti:1420 | xargs kill -9 2>/dev/null; rm -rf dist node_modules/.vite ~/.pointer/settings.json && echo '✓ Cache cleaned'",
     "panel:rebuild": "npm run panel:clean && cd src-tauri && cargo build -p pointer-panel && cd .. && npx vite build && echo '✓ Rebuild complete'",
     "panel:dev": "npm run panel:clean && tauri dev",

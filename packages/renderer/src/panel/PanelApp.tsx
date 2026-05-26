@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useReducer } from "react";
 import type { ContextInfo, Message } from "@pointer/shared";
-import { invoke } from "@tauri-apps/api/core";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer } from "./state";
 import {
@@ -52,16 +51,17 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
 
     async function poll() {
       try {
-        const homeDir = await invoke<string>("get_home_dir");
+        const api = window.electronAPI!;
+        const homeDir = await api.getHomeDir();
         if (cancelled) return;
         const jpath = `${homeDir}/.pointer/drawer/last-result.json`;
 
-        const mtime = await invoke<number>("check_mtime", { path: jpath });
+        const mtime = await api.checkMtime(jpath);
         if (mtime === 0 || mtime === lastMtime) return;
         console.log("[pointer] useAgentResult: new result detected (mtime=" + mtime + ")");
         lastMtime = mtime;
 
-        const json = await invoke<string>("read_file", { path: jpath });
+        const json = await api.readFile(jpath);
         if (!json || cancelled) return;
         const last = JSON.parse(json);
         if (!last.result) return;
@@ -83,7 +83,7 @@ function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
         }
 
           try {
-            const summary = await invoke<{ id: string }>("start_session", {
+            const summary = await api.startSession({
               context: {
                 mode: last.regionPath ? "region" : "text",
                 activeApp: ctx.activeApp,
@@ -132,7 +132,7 @@ export function PanelApp() {
     let cancelled = false;
     (async () => {
       try {
-        const s = await invoke<SessionData>("replay_last_session");
+        const s = await window.electronAPI!.replayLastSession() as SessionData;
         if (cancelled) return;
         console.log("[pointer] PanelApp: restored session id=" + s.id + ", msgs=" + (s.messages?.length ?? 0));
         const ctx: ContextInfo = {
@@ -161,7 +161,7 @@ export function PanelApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         console.log("[pointer] PanelApp: ESC pressed -> toggle_mini");
-        invoke("toggle_mini").catch((e) => console.error("[pointer] PanelApp: toggle_mini failed", e));
+        window.electronAPI!.toggleMini().catch((e) => console.error("[pointer] PanelApp: toggle_mini failed", e));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -179,7 +179,7 @@ export function PanelApp() {
       dispatch({ type: "ADD_MESSAGE", role: "user", content: text, timestamp: Date.now() });
       dispatch({ type: "SET_STATUS", status: "streaming", statusText: "Thinking..." });
       try {
-        await invoke("send_message", { sessionId: state.sessionId, message: text });
+        await window.electronAPI!.sendMessage(state.sessionId, text);
         console.log("[pointer] PanelApp: send_message returned");
       } catch (e) { console.error("[pointer] PanelApp: send_message error", e); }
     },
@@ -188,7 +188,7 @@ export function PanelApp() {
 
   const handleCancel = useCallback(async () => {
     console.log("[pointer] PanelApp: cancel requested");
-    try { await invoke("cancel_provider"); console.log("[pointer] PanelApp: cancelled"); } catch (e) { console.error("[pointer] PanelApp: cancel failed", e); }
+    try { await window.electronAPI!.cancelProvider(); console.log("[pointer] PanelApp: cancelled"); } catch (e) { console.error("[pointer] PanelApp: cancel failed", e); }
   }, []);
 
   const handleReset = useCallback(() => {

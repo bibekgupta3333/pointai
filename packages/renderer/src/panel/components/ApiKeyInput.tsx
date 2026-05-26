@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 interface ApiKeyInputProps {
   providerId: string;
@@ -12,40 +11,42 @@ export function ApiKeyInput({ providerId }: ApiKeyInputProps) {
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const api = window.electronAPI!;
+
   useEffect(() => {
-    invoke<string>("get_credential_status", { providerId })
+    api.getCredentialStatus(providerId)
       .then((s: string) => setStatus(s as "set" | "env" | "none"))
       .catch(() => {});
-    invoke<string | null>("get_masked_credential", { providerId })
+    api.getMaskedCredential(providerId)
       .then((m) => setMasked(m ?? ""))
       .catch(() => {});
-  }, [providerId]);
+  }, [providerId, api]);
 
   const handleSave = useCallback(async () => {
     if (!key.trim()) return;
     setSaving(true);
     try {
-      await invoke("set_credential", { providerId, key: key.trim() });
+      await api.setCredential(providerId, key.trim());
       setStatus("set");
       setKey("");
-      const m = await invoke<string | null>("get_masked_credential", { providerId });
+      const m = await api.getMaskedCredential(providerId);
       setMasked(m ?? "");
     } catch (e) {
       console.error("[pointer] save credential failed", e);
     }
     setSaving(false);
-  }, [providerId, key]);
+  }, [providerId, key, api]);
 
   const handleDelete = useCallback(async () => {
     try {
-      await invoke("delete_credential", { providerId });
+      await api.deleteCredential(providerId);
       setStatus("none");
       setMasked("");
       setKey("");
     } catch (e) {
       console.error("[pointer] delete credential failed", e);
     }
-  }, [providerId]);
+  }, [providerId, api]);
 
   return (
     <div className="api-key-input">

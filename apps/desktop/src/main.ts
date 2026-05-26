@@ -1,35 +1,173 @@
-import { app, BrowserWindow } from "electron";
-import { registerIpcHandlers } from "./ipc-handlers";
+import { app, BrowserWindow, globalShortcut, screen, session } from "electron";
+import { join, dirname } from "path";
+import { fileURLToPath } from "url";
+import { setupIpcHandlers } from "./ipc-handlers.js";
+import { EVENTS } from "@pointer/shared";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+const isDev = !app.isPackaged && process.env.NODE_ENV !== "production";
 
 let mainWindow: BrowserWindow | null = null;
+let miniWindow: BrowserWindow | null = null;
+let isMini = false;
+let isQuitting = false;
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
+function getPreloadPath(): string {
+  return join(__dirname, "..", "dist", "preload.js");
+}
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
     width: 440,
     height: 600,
-    transparent: true,
     frame: false,
+    transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
+    hasShadow: false,
+    type: "panel",
+    show: false,
     webPreferences: {
-      preload: new URL("./preload.ts", import.meta.url).pathname,
+      preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: false,
     },
   });
 
-  mainWindow.loadURL("http://localhost:1420");
+  win.once("ready-to-show", () => {
+    win.show();
+  });
+
+  win.on("close", (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+
+  return win;
 }
 
-app.whenReady().then(() => {
-  registerIpcHandlers();
-  createWindow();
+function createMiniWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 180,
+    height: 48,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    type: "panel",
+    show: false,
+    webPreferences: {
+      preload: getPreloadPath(),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+  win.once("ready-to-show", () => {
+    win.show();
+  });
+
+  return win;
+}
+
+function loadContent(win: BrowserWindow) {
+  if (isDev) {
+    win.loadURL("http://localhost:1420");
+  } else {
+    const distPath = join(app.getAppPath(), "dist", "index.html");
+    win.loadFile(distPath);
+  }
+}
+
+function toggleMini() {
+  if (isMini) {
+    miniWindow?.close();
+    miniWindow = null;
+    mainWindow = createMainWindow();
+    loadContent(mainWindow);
+    isMini = false;
+  } else {
+    if (mainWindow) {
+      const [cx, cy] = mainWindow.getPosition();
+      mainWindow.close();
+      mainWindow = null;
+      miniWindow = createMiniWindow();
+      miniWindow.setPosition(cx + 130, cy + 276);
+      loadContent(miniWindow);
+      isMini = true;
     }
+  }
+  const target = isMini ? miniWindow : mainWindow;
+  target?.webContents.send(EVENTS.WINDOW_STATE_CHANGED, { isMini });
+}
+
+function setWindowPosition(x: number, y: number) {
+  const target = isMini ? miniWindow : mainWindow;
+  target?.setPosition(Math.round(x), Math.round(y));
+}
+
+function focusMainPanel() {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else if (miniWindow) {
+    if (miniWindow.isMinimized()) miniWindow.restore();
+    miniWindow.show();
+    miniWindow.focus();
+  }
+}
+
+function ensureVisible() {
+  const target = isMini ? miniWindow : mainWindow;
+  if (!target) return;
+  const cursor = screen.getCursorScreenPoint();
+  const displays = screen.getAllDisplays();
+  for (const display of displays) {
+    const { x, y, width, height } = display.workArea;
+    if (cursor.x >= x && cursor.x <= x + width && cursor.y >= y && cursor.y <= y + height) {
+      const w = target.getBounds();
+      const wx = Math.max(x, Math.min(w.x, x + width - w.width));
+      const wy = Math.max(y, Math.min(w.y, y + height - w.height));
+      target.setPosition(wx, wy);
+      return;
+    }
+  }
+}
+
+app.on("ready", () => {
+  setupIpcHandlers({ toggleMini, setWindowPosition, focusMainPanel, ensureVisible, isMini: () => isMini });
+
+  mainWindow = createMainWindow();
+  loadContent(mainWindow);
+
+  globalShortcut.register("Alt+Space", () => {
+    focusMainPanel();
+    mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
+  });
+
+  if (process.platform === "darwin") {
+    app.dock?.hide();
+  }
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        "Content-Security-Policy": [
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://localhost:*",
+        ],
+      },
+    });
   });
 });
 
@@ -37,4 +175,18 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {
     app.quit();
   }
+});
+
+app.on("activate", () => {
+  if (!mainWindow && !miniWindow) {
+    mainWindow = createMainWindow();
+    loadContent(mainWindow);
+  } else {
+    focusMainPanel();
+  }
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
+  globalShortcut.unregisterAll();
 });

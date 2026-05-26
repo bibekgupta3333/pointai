@@ -5,8 +5,8 @@
   "type": "module",
   "main": "src/main.ts",
   "scripts": {
-    "dev": "electron .",
-    "build": "tsc && electron-builder",
+    "build:preload": "esbuild src/preload.ts --outfile=dist/preload.js --bundle --platform=node --format=esm --external:electron",
+    "dev": "pnpm build:preload && NODE_OPTIONS='--import tsx/esm' electron .",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/"
   },
@@ -15,6 +15,8 @@
     "@pointer/shared": "workspace:*"
   },
   "devDependencies": {
-    "electron": "^34.0.0"
+    "electron": "^34.0.0",
+    "electron-builder": "^26.0.0",
+    "tsx": "^4.0.0"
   }
 }

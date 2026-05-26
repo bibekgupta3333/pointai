@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const PERMISSIONS = [
   {
@@ -22,6 +20,7 @@ const PERMISSIONS = [
 export function SetupWizard() {
   const [granted, setGranted] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState(false);
+  const api = window.electronAPI!;
 
   useEffect(() => {
     console.log("[pointer] SetupWizard: mounted");
@@ -30,7 +29,7 @@ export function SetupWizard() {
   const checkPermissions = useCallback(async () => {
     setChecking(true);
     try {
-      const trusted = await invoke<boolean>("check_accessibility_trusted");
+      const trusted = await api.checkAccessibilityTrusted();
       console.log("[pointer] SetupWizard: check -> trusted=" + trusted);
       const g = new Set<string>();
       if (trusted) {
@@ -40,7 +39,7 @@ export function SetupWizard() {
       setGranted(g);
     } catch (e) { console.error("[pointer] SetupWizard: check failed", e); }
     setChecking(false);
-  }, []);
+  }, [api]);
 
   useEffect(() => {
     const interval = setInterval(checkPermissions, 2000);
@@ -50,21 +49,19 @@ export function SetupWizard() {
 
   const handleOpenSettings = useCallback(() => {
     console.log("[pointer] SetupWizard: opening system settings");
-    invoke("open_system_settings", { pane: "security" }).catch((e) => console.error("[pointer] SetupWizard: open settings failed", e));
-  }, []);
+    api.openSystemSettings("security").catch((e) => console.error("[pointer] SetupWizard: open settings failed", e));
+  }, [api]);
 
   const handleContinue = useCallback(async () => {
     try {
-      await invoke("start_accessibility_monitoring");
+      await api.startAccessibilityMonitoring();
     } catch { /* monitoring may already be running */ }
-    const win = getCurrentWindow();
-    win.close().catch(() => {});
-  }, []);
+    api.closeWindow().catch(() => {});
+  }, [api]);
 
   const handleSkip = useCallback(async () => {
-    const win = getCurrentWindow();
-    win.close().catch(() => {});
-  }, []);
+    api.closeWindow().catch(() => {});
+  }, [api]);
 
   return (
     <div className="setup-wizard">

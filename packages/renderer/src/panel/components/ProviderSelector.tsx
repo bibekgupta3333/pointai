@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 interface ProviderInfo {
   id: string;
@@ -21,10 +20,9 @@ export function ProviderSelector({ currentProvider, onSelect }: ProviderSelector
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    invoke<ProviderInfo[]>("get_provider_status").then(setProviders).catch(() => {});
+    window.electronAPI!.getProviderStatus().then(setProviders).catch(() => {});
   }, [currentProvider]);
 
-  // Close on click outside
   useEffect(() => {
     if (!open) return;
     const handle = (e: MouseEvent) => {

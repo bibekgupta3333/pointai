@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 interface ModelInfo {
   id: string;
@@ -17,7 +16,7 @@ export function ModelPicker({ providerId }: ModelPickerProps) {
   const [selected, setSelected] = useState("");
 
   useEffect(() => {
-    invoke<ModelInfo[]>("get_provider_models", { providerId })
+    window.electronAPI!.getProviderModels(providerId)
       .then(setModels)
       .catch(() => {});
   }, [providerId]);
@@ -26,7 +25,7 @@ export function ModelPicker({ providerId }: ModelPickerProps) {
 
   const handleChange = (modelId: string) => {
     setSelected(modelId);
-    invoke("set_model", { providerId, modelId }).catch(() => {});
+    window.electronAPI!.setModel(providerId, modelId).catch(() => {});
   };
 
   if (models.length === 0) return null;

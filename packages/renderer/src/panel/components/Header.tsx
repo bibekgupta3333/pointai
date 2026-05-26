@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { invoke } from "@tauri-apps/api/core";
-import { ProviderSelector } from "./ProviderSelector";
-import { ApiKeyInput } from "./ApiKeyInput";
-import { ModelPicker } from "./ModelPicker";
-import type { SessionStatus } from "../state";
+import type { ElectronAPI } from "../../electron-api";
 
 interface HeaderProps {
   provider: string | null;
-  status: SessionStatus;
+  status: string;
   onReset?: () => void;
 }
 
@@ -41,9 +36,9 @@ function TrafficDot({ onClick, color, icon, label }: {
 }
 
 export function Header({ provider, status, onReset }: HeaderProps) {
-  const win = getCurrentWindow();
   const headerRef = useRef<HTMLDivElement>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const api = window.electronAPI!;
 
   useEffect(() => {
     const el = headerRef.current;
@@ -61,27 +56,27 @@ export function Header({ provider, status, onReset }: HeaderProps) {
       ) {
         return;
       }
-      try { win.startDragging(); } catch { /* fall through */ }
+      api.startDrag().catch(() => {});
     };
 
     el.addEventListener("mousedown", onDown);
     return () => el.removeEventListener("mousedown", onDown);
-  }, [win]);
+  }, [api]);
 
   const handleProviderSelect = useCallback((providerId: string) => {
-    invoke("set_provider", { providerId }).catch(() => {});
-  }, []);
+    api.setProvider(providerId).catch(() => {});
+  }, [api]);
 
   return (
     <div className="chat-header" ref={headerRef}>
       <div className="chat-header__traffic">
-        <TrafficDot onClick={() => win.close()} color="rgba(255,95,87,0.9)" icon="M1.5 1.5l3 3M4.5 1.5l-3 3" label="Close" />
-        <TrafficDot onClick={() => win.minimize()} color="rgba(255,189,46,0.9)" icon="M1 3h4" label="Minimize" />
-        <TrafficDot onClick={() => win.toggleMaximize()} color="rgba(39,201,63,0.9)" icon="M1 1h4v4H1z" label="Zoom" />
+        <TrafficDot onClick={() => api.closeWindow()} color="rgba(255,95,87,0.9)" icon="M1.5 1.5l3 3M4.5 1.5l-3 3" label="Close" />
+        <TrafficDot onClick={() => api.minimizeWindow()} color="rgba(255,189,46,0.9)" icon="M1 3h4" label="Minimize" />
+        <TrafficDot onClick={() => api.toggleMaximize()} color="rgba(39,201,63,0.9)" icon="M1 1h4v4H1z" label="Zoom" />
       </div>
       <div className="chat-header__brand">Pointer</div>
       <div className="chat-header__right">
-        <ProviderSelector currentProvider={provider} onSelect={handleProviderSelect} />
+        <span className="chat-header__provider">{provider ?? "No provider"}</span>
         <button className="chat-header__btn" onClick={() => setShowSettings(!showSettings)} title="Provider settings" type="button">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <circle cx="12" cy="12" r="3" />
@@ -109,10 +104,6 @@ export function Header({ provider, status, onReset }: HeaderProps) {
               <div className="settings-provider">
                 <div className="settings-provider__header">
                   <span className="settings-provider__name">{provider ?? "No provider"}</span>
-                </div>
-                <div className="settings-provider__body">
-                  <ApiKeyInput providerId={provider ?? ""} />
-                  {provider ? <ModelPicker providerId={provider} /> : null}
                 </div>
               </div>
             </div>
