@@ -1,64 +1,167 @@
 ---
 name: pointer-panel
-description: Pointer Panel app development — Tauri v2 + React + macOS Accessibility. Use when asked to "work on pointer", "fix the panel", "build pointer", "add to the panel app", "pointer hotkey", "pointer window", "pointer suggestion", "pointer clipboard", "pointer bot", "pointer tauri", or any task touching src-tauri/ or src/panel/.
+description: Pointer Panel app development — Migrating from Tauri v2 + Rust to Electron + TypeScript monorepo. Use when asked to "work on pointer", "fix the panel", "build pointer", "add to the panel app", "pointer hotkey", "pointer window", "pointer suggestion", "pointer clipboard", "pointer bot", "pointer tauri", "pointer electron", "monorepo", "turbo", "pnpm", "cross-platform", or any task touching src-tauri/, src/panel/, apps/desktop/, packages/backend/, packages/renderer/, packages/shared/, or docs/migration-tauri-to-electron.md.
 ---
 
 # Pointer Panel
 
-Cursor-aware desktop AI operator — a Tauri v2 app with a floating bot, chat panel, and suggestion popup. Captures selected text via macOS Accessibility API, provides AI-powered suggestions, and shows a glass-panel conversation UI.
+Cursor-aware desktop AI operator — migrating from Tauri v2 to Electron monorepo. Features a floating bot, chat panel, and suggestion popup. Full cross-platform support (macOS + Windows + Linux).
+
+> **Migration**: `docs/migration-tauri-to-electron.md` — 1568-line plan covering all 57 commands, 16 events, 4 managed states.
+> **f n m requirement**: `fnm use 22` before every `pnpm`/`npm`/`npx` command.
+
+## Project-wide Conventions
+
+These apply to every task in this project regardless of which package or phase you're working in.
+
+### Monorepo structure (pnpm + Turborepo)
+
+```
+apps/desktop/            — Electron shell (main.ts, preload.ts, ipc-handlers.ts)
+packages/backend/        — Ported Rust logic (storage, settings, security, accessibility, provider, session, etc.)
+packages/renderer/       — React frontend (copied from src/panel/, unchanged logic)
+packages/shared/         — Single source of truth for IPC (channels, events, payloads, types)
+src/                     — Current Tauri frontend (STABLE, untouched through Phase 3)
+src-tauri/               — Current Rust backend (STABLE, will be DELETED in Phase 4)
+```
+
+### Package dependency graph
+
+```
+packages/shared     ← zero deps — pure types + constants
+    ↑       ↑
+packages/backend   ← depends on @pointer/shared
+packages/renderer  ← depends on @pointer/shared
+    ↑
+apps/desktop       ← depends on @pointer/backend + @pointer/shared
+```
+
+### Build system
+
+```bash
+fnm use 22                     # REQUIRED before any command
+pnpm install                   # Install all workspace deps
+pnpm turbo run typecheck       # Type-check all packages
+pnpm turbo run build           # Build all packages in dependency order
+pnpm --filter @pointer/renderer dev    # Vite dev server for frontend
+pnpm --filter @pointer/desktop dev     # Electron dev
+pnpm --filter @pointer/backend test    # Test backend only
+pnpm --filter @pointer/renderer build  # Build frontend only
+```
+
+### Two-track migration rule
+
+**Never break the Tauri build.** Through Phase 3, both `src-tauri/` (Tauri) and `packages/`/`apps/` (Electron) coexist. Before any change:
+1. `fnm use 22 && npm run typecheck` — must pass (Tauri frontend types)
+2. `fnm use 22 && npx vite build` — must pass (Tauri frontend build)
+3. `cd src-tauri && cargo build` — must pass (Tauri Rust backend)
+
+Only delete `src-tauri/` in Phase 4 after all 57 commands and 16 events are verified on Electron.
+
+### IPC pattern (shared → backend → renderer)
+
+All IPC channel names, event names, and payload types are defined once in `@pointer/shared`:
+
+```
+packages/shared/src/ipc-channels.ts  — All 57 channel name constants (e.g. "fs:check-mtime")
+packages/shared/src/events.ts        — All 16 event name constants (e.g. "accessibility:hotkey-triggered")
+packages/shared/src/ipc-payloads.ts  — All request/response type definitions
+packages/shared/src/models.ts        — Shared domain types (AppState, Message, ContextInfo, etc.)
+```
+
+Both `packages/backend` (Electron main process) and `packages/renderer` (frontend) import from `@pointer/shared`. This catches IPC mismatches at compile time — if a channel name changes in `shared`, both sides fail to compile until updated.
+
+Frontend consumption (after migration):
+```typescript
+import { IPC_CHANNELS } from "@pointer/shared"
+window.electronAPI.invoke(IPC_CHANNELS.STORAGE_GET, { key: "settings" })
+```
+
+### Cross-platform matrix
+
+| Feature | macOS | Windows | Linux |
+|---|---|---|---|
+| Accessibility | AX API via `osascript` | UIA via PowerShell COM | AT-SPI via `dbus-send`/`gdbus` |
+| Mouse position | `robotjs` | `robotjs` | `robotjs` |
+| Credentials | Keychain via `keytar` | Credential Manager via `keytar` | Secret Service via `keytar` |
+| TTS | `say` CLI | SAPI via PowerShell | `espeak` / `spd-say` |
+| Window | `BrowserWindow` (Electron) | `BrowserWindow` (Electron) | `BrowserWindow` (Electron) |
+| File paths | `~/.pointer/` | `%APPDATA%/pointer/` | `~/.config/pointer/` |
+
+Always use `process.platform` branching in the backend. Avoid OS-specific compile-time flags — same binary ships to all platforms.
 
 ## Architecture
 
+### Current (Tauri v2 — stable)
 ```
-macOS Accessibility API (AX)  →  Rust Backend (Tauri v2)  →  React Frontend (Vite)
-   selection / frontmost app       commands / IPC             3 window modes
+macOS AX API  →  Rust Backend (src-tauri/src/)  →  React Frontend (src/panel/)
 ```
 
-| Layer | Path | Role |
-|-------|------|------|
-| Rust backend | `src-tauri/src/` | Window mgmt, hotkeys, accessibility, suggestions, clipboard, storage |
-| React frontend | `src/panel/` | FloatingBot, PanelApp, SuggestionPopup, SetupWizard, EditToast |
-| Entry point | `src/main.tsx` | React root render, mode routing via `?mode=` query param |
-| Vite config | `vite.config.ts` | Dev server on port 1420, builds to `../dist` |
-| Tauri config | `src-tauri/tauri.conf.json` | `devUrl`, `beforeDevCommand`, CSP, bundle targets |
+### Target (Electron monorepo — build alongside)
+```
+Cross-platform AX/UIA/AT-SPI  →  packages/backend/  →  apps/desktop/
+                                       ↕
+                              packages/renderer/
+                                       ↕
+                              packages/shared/ (IPC source of truth)
+```
+
+| Layer | Current Path | Target Path |
+|-------|-------------|-------------|
+| Backend | `src-tauri/src/` | `packages/backend/` |
+| Frontend | `src/panel/` | `packages/renderer/` |
+| IPC types | (scattered) | `packages/shared/` |
+| Shell | (Tauri runtime) | `apps/desktop/` |
 
 ## Key Files
 
-### Rust Backend (`src-tauri/src/`)
+### Current Rust Backend (`src-tauri/src/`)
+
+| File | Purpose | Electron Port |
+|------|---------|---------------|
+| `lib.rs` | App entry: `run()`, `setup()` | `apps/desktop/src/main.ts` |
+| `window.rs` | Window creation, positioning, `toggle_mini` | `packages/backend/src/window-manager.ts` |
+| `accessibility/macos.rs` | AX API bindings | `packages/backend/src/accessibility/macos.ts` |
+| `accessibility/commands.rs` | Accessibility state machine | `packages/backend/src/accessibility/index.ts` |
+| `suggestion/mod.rs` | Suggestion computation | `packages/backend/src/suggestion/` |
+| `suggestion/commands.rs` | Popup window management | `packages/backend/src/suggestion/index.ts` |
+| `commands.rs` | Utility IPC handlers | `apps/desktop/src/ipc-handlers.ts` |
+| `storage.rs` | Storage layout | `packages/backend/src/storage.ts` |
+| `settings.rs` | App settings | `packages/backend/src/settings.ts` |
+| `security.rs` | Path validation, redaction | `packages/backend/src/security.ts` |
+| `error.rs` | AppError | `packages/backend/src/error.ts` |
+| `provider/*.rs` | LLM provider adapters (6) | `packages/backend/src/provider/` |
+| `session/*.rs` | Session CRUD | `packages/backend/src/session/` |
+| `context/*.rs` | Context capture | `packages/backend/src/context.ts` |
+| `agent/*.rs` | Tool executor + approval | `packages/backend/src/agent/` |
+| `voice/*.rs` | TTS + transcription | `packages/backend/src/voice/` |
+| `events.rs` | Event name constants | `packages/shared/src/events.ts` |
+
+### React Frontend (`src/panel/` → `packages/renderer/`)
 
 | File | Purpose |
 |------|---------|
-| `lib.rs` | App entry: `run()`, `setup()` — creates windows, registers hotkey, starts monitoring |
-| `window.rs` | `create_main_window`, `create_bot_window`, `focus_main_panel`, `toggle_mini`, `ClampPosition` |
-| `suggestion/mod.rs` | `SuggestionRequest/Response`, `compute_suggestions`, `TokenBudget` |
-| `suggestion/commands.rs` | `handle_hotkey_trigger()`, `get_suggestion_data()`, `handle_accept_suggestion()`, `SuggestionState`, popup window create/show/hide |
-| `accessibility/commands.rs` | `AccessibilityState`, `start_accessibility_monitoring()`, event processor, polling |
-| `accessibility/macos.rs` | AX API: `trusted_impl()`, `read_selected_text_via_clipboard()`, `frontmost_pid()`, `selected_text()` |
-| `commands.rs` | `get_clipboard_status`, `replay_last_session`, `send_message`, utility commands |
-| `context/mod.rs` | Re-exports from `macos.rs` |
-| `storage.rs` | `StorageLayout` — `~/.pointer/` dirs, `settings.json` path |
-| `events.rs` | Event name constants |
-
-### React Frontend (`src/panel/`)
-
-| File | Purpose |
-|------|---------|
-| `PanelApp.tsx` | Main component: routes by `?mode=` param, renders bot/popup/setup/toast/panel |
-| `FloatingBot.tsx` | 36px floating intercom bubble, clipboard status polling, click to open panel |
-| `SuggestionPopup.tsx` | Fetches data on mount via `get_suggestion_data`, renders suggestions + actions |
+| `PanelApp.tsx` | Main component: routes by `?mode=` param |
+| `FloatingBot.tsx` | 36px floating intercom bubble, clipboard status polling |
+| `SuggestionPopup.tsx` | Fetches data on mount, renders suggestions + actions |
 | `SetupWizard.tsx` | Accessibility permission setup flow |
 | `EditToast.tsx` | Success toast after suggestion applied |
-| `state.ts` | React reducer: `INITIAL_STATE`, `reducer`, types (`ContextInfo`, `Message`, `Action`) |
-| `usePointerEvents.ts` | Tauri event listeners: `pointer://provider-start/chunk/done/error` |
-| `styles.css` | All panel styles including `.floating-bot__dot`, `.suggestion-popup`, glass effects |
+| `state.ts` | React reducer: `INITIAL_STATE`, `reducer`, types |
+| `usePointerEvents.ts` | Tauri event listeners (will port to `window.electronAPI.on()`) |
+| `styles.css` | All panel styles including glass effects |
+| `components/` | 22 components (AgentTurnCard, Composer, MessageList, etc.) |
+| `hooks/` | 6 custom hooks (useClipboardContext, useTheme, useTTS, etc.) |
+| `lib/commands.ts` | Tauri invoke wrappers (will port to `window.electronAPI`) |
+
+**Frontend stays unchanged** through migration. Only `invoke()` → `window.electronAPI.*()` and `listen()` → `window.electronAPI.on()` change. Zero component logic, state, or style changes.
 
 ## Window Modes
 
-The same `index.html` renders different components based on the `?mode=` query parameter set in the webview URL:
+The same `index.html` renders different components based on `?mode=` query param:
 
 | Mode | URL | Component | Window |
 |------|-----|-----------|--------|
-| (default) | `index.html` | `PanelApp` (default render) | Main panel (440×600) |
+| (default) | `index.html` | `PanelApp` | Main panel (440×600) |
 | `bot` | `index.html?mode=bot` | `FloatingBot` | Bot (44×44) |
 | `suggestion` | `index.html?mode=suggestion` | `SuggestionPopup` | Popup (360×auto) |
 | `setup` | `index.html?mode=setup` | `SetupWizard` | Setup (360×420) |
@@ -66,80 +169,72 @@ The same `index.html` renders different components based on the `?mode=` query p
 
 ## Hotkey Flow (Option+Space)
 
-1. User presses Option+Space → Tauri global shortcut fires in `lib.rs`
-2. Handler calls `handle_hotkey_trigger()` directly in Rust (no frontend round-trip)
+1. User presses Option+Space → global shortcut fires
+2. Handler calls `handle_hotkey_trigger()` in backend
 3. Reads frontmost app PID, checks for secure fields
-4. Reads selected text via `read_selected_text_via_clipboard()` (Cmd+C simulation)
+4. Reads selected text via Cmd+C simulation
 5. Falls back to AX API `selected_text(pid)` if clipboard fails
-6. Computes suggestion via `compute_suggestions()`
-7. Stores result in `SuggestionState` (Arc<Mutex<Option<SuggestionResponse>>>)
-8. Creates/shows suggestion popup window at computed position
-9. Popup mounts → calls `get_suggestion_data()` IPC → retrieves stored data (one-shot)
+6. Computes suggestions
+7. Shows suggestion popup at computed cursor position
+8. Popup retrieves stored data (one-shot, poll-based)
 
 ## Build & Run Commands
 
+### Current (Tauri — stable)
 ```bash
-# Start dev with hot reload (cleans cache first)
-npm run panel:dev
-
-# Fast start (skip cache cleaning)
-npm run panel:dev:fast
-
-# Start with log file
-npm run panel:dev:log
-
-# Clean all caches (processes, dist, vite, settings)
-npm run panel:clean
-
-# Full clean rebuild
-npm run panel:rebuild
-
-# Build frontend only
-npm run panel:build
-
-# Follow dev logs
-npm run panel:log
-
-# Rust linting
-npm run lint:rs
-npm run lint:rs:fix     # auto-fix
-
-# TypeScript checks
-npm run typecheck
+fnm use 22
+npm run panel:dev          # Start dev with hot reload
+npm run panel:dev:fast     # Skip cache cleaning
+npm run panel:dev:log      # Start with log file
+npm run panel:clean        # Clear all caches
+npm run panel:build        # Build frontend only
+npm run lint:rs            # Rust linting
+npm run typecheck          # TypeScript checks
 ```
+
+### Target (Electron monorepo — parallel)
+```bash
+fnm use 22
+pnpm turbo run dev         # Dev all packages
+pnpm turbo run build       # Build all packages
+pnpm turbo run typecheck   # Type-check all packages
+pnpm turbo run test        # Test all packages
+pnpm --filter @pointer/renderer dev  # Vite dev only
+```
+
+### Phase tracking
+
+Check current phase with `cat .phase` (format: `PHASE=N STATUS=status`).
+- Phase 0: Monorepo scaffold
+- Phase 1: Electron shell + core IPC
+- Phase 2: Provider system + AI chat
+- Phase 3: Cross-platform native features
+- Phase 4: Production build + CI/CD + delete Tauri
 
 ## Debugging Common Issues
 
 ### Windows not appearing
-1. Check logs for `[pointer] window:` lines — confirm windows were created
+1. Check logs for window creation confirmation
 2. Delete `~/.pointer/settings.json` and restart (stale position data)
-3. Verify `devUrl` in `tauri.conf.json` points to `http://localhost:1420`
-4. Check Vite dev server is running: `curl -s http://localhost:1420/index.html`
-5. If transparent windows are invisible, the React app may have crashed — check browser console in Tauri devtools
+3. Verify Vite dev server: `curl -s http://localhost:1420/index.html`
+4. If transparent windows are invisible, React app may have crashed
 
 ### Hotkey not firing
 1. Verify macOS Accessibility permission: System Settings → Privacy → Accessibility
-2. Check logs for `[pointer] hotkey Option+Space registered`
-3. Option+Space may conflict with other apps (Alfred, Raycast, Spotlight)
-4. Check `[pointer] hotkey_trigger:` logs when pressing the hotkey
-
-### Suggestion popup not showing
-1. Ensure text is selected in a non-secure field (not password)
-2. Check logs for `[pointer] hotkey_trigger:` sequence
-3. Verify `get_suggestion_data` is being called from the popup component
-4. Popup fetches data on mount via polling (15 retries, 100ms intervals)
+2. Check logs for hotkey registration
+3. Option+Space may conflict with Alfred, Raycast, Spotlight
 
 ### Build failures
-1. Run `npm run panel:clean` first
-2. Check Rust compilation: `cd src-tauri && cargo build -p pointer-panel`
-3. Check Vite build: `npx vite build`
-4. `cargo clean` in `src-tauri/` for stubborn Rust cache issues
+1. `fnm use 22 && npm run panel:clean`
+2. Tauri: `cd src-tauri && cargo build -p pointer-panel`
+3. Electron: `pnpm turbo run build --filter=@pointer/desktop`
+4. Frontend: `npx vite build`
 
 ## Storage Layout
 
 ```
 ~/.pointer/
-  settings.json     — window positions, mini_mode, dock, theme, bot position
+  settings.json     — window positions, mini_mode, dock, theme
   drawer/           — agent output (last-result.json, drawer.html)
   sessions/         — conversation sessions (index.json, {id}.json)
   captures/         — screen captures
@@ -148,23 +243,24 @@ npm run typecheck
 
 ## CSP / Security
 
-Content Security Policy in `tauri.conf.json`:
+Current (Tauri):
 ```
 default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline';
 img-src 'self' asset: data:; connect-src 'self' ipc:
 ```
 
-`macOSPrivateApi: true` is required for accessibility and clipboard operations.
+Target (Electron): Set via `session.defaultSession.webRequest.onHeadersReceived` in `main.ts`. Strips `unsafe-eval` for production builds. Same policy otherwise.
+
+`macOSPrivateApi: true` equivalent: `entitlements.mac.plist` with `com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory`.
 
 ## Key Constants
 
-| Constant | Value | Defined In |
-|----------|-------|------------|
-| `PANEL_WIDTH` | 440px | `window.rs` |
-| `PANEL_HEIGHT` | 600px | `window.rs` |
-| `BOT_SIZE` | 44px | `window.rs` |
-| `POPUP_W` | 360px | `suggestion/commands.rs` |
-| `POPUP_H_INIT` | 160px | `suggestion/commands.rs` |
-| `Vite port` | 1420 | `vite.config.ts` |
-| `Polling interval` | 300ms | `accessibility/commands.rs` |
-| `Window labels` | `pointer-panel`, `pointer-bot`, `suggestion-popup` | `window.rs` / `suggestion/commands.rs` |
+| Constant | Value | Current Location | Target Location |
+|----------|-------|-----------------|-----------------|
+| `PANEL_WIDTH` | 440px | `window.rs` | `packages/backend/src/window-manager.ts` |
+| `PANEL_HEIGHT` | 600px | `window.rs` | `packages/backend/src/window-manager.ts` |
+| `BOT_SIZE` | 44px | `window.rs` | `packages/backend/src/window-manager.ts` |
+| `POPUP_W` | 360px | `suggestion/commands.rs` | `packages/backend/src/suggestion/index.ts` |
+| `POPUP_H_INIT` | 160px | `suggestion/commands.rs` | `packages/backend/src/suggestion/index.ts` |
+| `Vite port` | 1420 | `vite.config.ts` | `packages/renderer/vite.config.ts` |
+| `Polling interval` | 300ms | `accessibility/commands.rs` | `packages/backend/src/accessibility/index.ts` |
