@@ -395,7 +395,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
 ---
 
-# Phase 0: Monorepo Scaffold (Day 1)
+# Phase 0: Monorepo Scaffold (Day 1) ✅ COMPLETE
 
 ## Goal
 Set up pnpm workspaces + Turborepo structure before any Electron code is written.
@@ -404,64 +404,65 @@ Set up pnpm workspaces + Turborepo structure before any Electron code is written
 
 ### 0.1 Initialize monorepo
 
-- [ ] Activate Node 22: `fnm use 22` (must run before every `pnpm`/`npm`/`npx` command below)
-- [ ] Enable pnpm: `fnm use 22 && corepack enable pnpm && pnpm --version`
-- [ ] Create `pnpm-workspace.yaml` with `packages: ["apps/*", "packages/*"]`
-- [ ] Create root `package.json` with `"packageManager": "pnpm@9"` + Turborepo scripts
-- [ ] Install root deps: `fnm use 22 && pnpm add -Dw turbo typescript prettier`
-- [ ] Create `turbo.json` with `build`, `typecheck`, `lint`, `test`, `dev` pipelines
-- [ ] Create `tsconfig.base.json` with shared compiler options (target, module, strict, paths)
-- [ ] Move existing `eslint.config.js` to root (or create root config that extends per-package)
+- [x] Activate Node 22: `fnm use 22` (must run before every `pnpm`/`npm`/`npx` command below)
+- [x] Enable pnpm: `fnm use 22 && corepack enable pnpm && pnpm --version` (v11.3.0 installed)
+- [x] Create `pnpm-workspace.yaml` with `packages: ["apps/*", "packages/*"]` + `onlyBuiltDependencies: [electron]`
+- [x] Create root `package.json` with `"packageManager": "pnpm@11.3.0"` + Turborepo scripts
+- [x] Install root deps: `fnm use 22 && pnpm add -Dw turbo typescript prettier`
+- [x] Create `turbo.json` with `build`, `typecheck`, `lint`, `test`, `dev` pipelines
+- [x] Create `tsconfig.base.json` with shared compiler options (target, module, strict, paths)
+- [x] Root `eslint.config.js` updated — ignores `apps/` and `packages/` (each package has its own lint scope)
 
 ### 0.2 Scaffold packages
 
-- [ ] `packages/shared/` — `package.json` with `"name": "@pointer/shared"`, `"main": "./src/index.ts"`, `"types": "./src/index.ts"`
-- [ ] `packages/shared/src/` — create `index.ts`, `ipc-channels.ts` (empty), `ipc-payloads.ts` (empty), `models.ts` (types from state.ts)
-- [ ] `packages/backend/` — `package.json` with `"name": "@pointer/backend"`, depends on `"@pointer/shared": "workspace:*"`
-- [ ] `packages/backend/src/` — create `index.ts` (empty re-export)
-- [ ] `packages/renderer/` — `package.json` with `"name": "@pointer/renderer"`, depends on `"@pointer/shared": "workspace:*"`, `react`, `react-dom`, `framer-motion`, `vite`, `@vitejs/plugin-react`
-- [ ] `packages/renderer/` — copy `vite.config.ts` from root, adjust `root` and `outDir`
-- [ ] `packages/renderer/` — copy `index.html` from `src/index.html`
-- [ ] `apps/desktop/` — `package.json` with `"name": "@pointer/desktop"`, depends on `"@pointer/backend": "workspace:*"`, `"@pointer/shared": "workspace:*"`, `electron` as direct dependency
-- [ ] `apps/desktop/` — stub `src/main.ts`, `src/preload.ts`, `src/ipc-handlers.ts`
+- [x] `packages/shared/` — `package.json` with `"name": "@pointer/shared"`, `"main": "./src/index.ts"`, `"types": "./src/index.ts"`
+- [x] `packages/shared/src/` — create `index.ts`, `ipc-channels.ts` (**populated with all 57 channels**), `ipc-payloads.ts` (**populated**), `events.ts` (**all 16 events**), `models.ts` (types from state.ts)
+- [x] `packages/backend/` — `package.json` with `"name": "@pointer/backend"`, depends on `"@pointer/shared": "workspace:*"`
+- [x] `packages/backend/src/` — create `index.ts` (empty re-export)
+- [x] `packages/renderer/` — `package.json` with `"name": "@pointer/renderer"`, depends on `"@pointer/shared": "workspace:*"`, `react`, `react-dom`, `vite`, `@vitejs/plugin-react` (framer-motion not in actual codebase, skipped)
+- [x] `packages/renderer/` — copy `vite.config.ts` from root, adjust `root` and `outDir`
+- [x] `packages/renderer/` — copy `index.html` from `src/index.html`
+- [x] `apps/desktop/` — `package.json` with `"name": "@pointer/desktop"`, depends on `"@pointer/backend": "workspace:*"`, `"@pointer/shared": "workspace:*"`, `electron` as devDependency
+- [x] `apps/desktop/` — stub `src/main.ts`, `src/preload.ts`, `src/ipc-handlers.ts`
 
 ### 0.3 Migrate existing frontend code into packages/renderer
 
-- [ ] Copy `src/panel/` → `packages/renderer/src/` (PanelApp, components/, hooks/, lib/, styles.css, state.ts, usePointerEvents.ts)
-- [ ] Move `src/main.tsx` → `packages/renderer/src/main.tsx`
-- [ ] Copy `src/index.html` → `packages/renderer/index.html`
-- [ ] Copy `src/electron-api.d.ts` → `packages/renderer/src/electron-api.d.ts`
-- [ ] Keep old `src/` around (Tauri still works) — only delete after Phase 3
-- [ ] Move `vite.config.ts` to `packages/renderer/vite.config.ts` (update root + outDir)
+- [x] Copy `src/panel/` → `packages/renderer/src/` (PanelApp, components/, styles.css, state.ts, usePointerEvents.ts)
+- [x] Copy `src/main.tsx` → `packages/renderer/src/main.tsx`
+- [x] Copy `src/index.html` → `packages/renderer/index.html`
+- [x] Copy `src/electron-api.d.ts` → `packages/renderer/src/electron-api.d.ts`
+- [x] Keep old `src/` around (Tauri still works) — only delete after Phase 3
+- [x] Create `packages/renderer/vite.config.ts` with adjusted `root` (`.`) and `outDir` (`../../dist`)
 
 ### 0.4 Extract shared types to @pointer/shared
 
-- [ ] Move `AppState`, `SessionStatus`, `ContextInfo`, `Message`, `AppError`, `PendingApproval`, `ToolActivityEvent`, `Action` from `state.ts` → `packages/shared/src/models.ts`
-- [ ] Move `CommandDef` type from `lib/commands.ts` → `packages/shared/src/models.ts`
-- [ ] Move event channel constants to `packages/shared/src/events.ts`
-- [ ] Move IPC channel constants to `packages/shared/src/ipc-channels.ts`
-- [ ] Move payload types (StartPayload, ChunkPayload, DonePayload, ErrorPayload) to `packages/shared/src/ipc-payloads.ts`
-- [ ] Update `packages/renderer/src/state.ts` to `import type { ... } from "@pointer/shared"`
-- [ ] Run `fnm use 22 && pnpm install` to link workspace packages
-- [ ] `fnm use 22 && pnpm turbo run typecheck` — verify types resolve across packages
+- [x] Move `AppState`, `SessionStatus`, `ContextInfo`, `Message`, `AppError`, `Action` from `state.ts` → `packages/shared/src/models.ts` (PendingApproval, ToolActivityEvent added later when backend implements them)
+- [x] Move event channel constants to `packages/shared/src/events.ts` (all 16 events)
+- [x] Move IPC channel constants to `packages/shared/src/ipc-channels.ts` (all 57 channels)
+- [x] Move payload types (StartPayload, ChunkPayload, DonePayload, ErrorPayload) to `packages/shared/src/ipc-payloads.ts`
+- [x] Update `packages/renderer/src/state.ts` to `import type { ... } from "@pointer/shared"`
+- [x] Update `packages/renderer/src/panel/PanelApp.tsx` to `import type { ContextInfo, Message } from "@pointer/shared"`
+- [x] Update `packages/renderer/src/panel/usePointerEvents.ts` to `import type { Action } from "@pointer/shared"`
+- [x] Run `fnm use 22 && pnpm install` to link workspace packages
+- [x] `fnm use 22 && pnpm turbo run typecheck` — 4 packages, 4 successful, 0 errors
 
 ### 0.5 Configure renderer build for Electron
 
-- [ ] `vite.config.ts`: set `base: "./"` (Electron loads from file://, relative paths)
-- [ ] `vite.config.ts`: set `build.outDir: "../../dist"` (so desktop app finds it)
-- [ ] Add `vite build` script to `packages/renderer/package.json`
-- [ ] Verify: `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html`
+- [x] `vite.config.ts`: set `base: "./"` (Electron loads from file://, relative paths)
+- [x] `vite.config.ts`: set `build.outDir: "../../dist"` (so desktop app finds it)
+- [x] Add `vite build` script to `packages/renderer/package.json` (`"build": "vite build"`)
+- [x] Verify: `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html` (57 modules, 354ms)
 
 ### ✅ Phase 0 Verify Checks
 
-- [ ] `fnm use 22 && pnpm install` succeeds and links all workspace packages
-- [ ] `fnm use 22 && pnpm turbo run typecheck` passes with zero errors across all packages
-- [ ] `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html`
-- [ ] `fnm use 22 && pnpm --filter @pointer/shared build` compiles (if it needs a build step)
-- [ ] `@pointer/renderer` can import types from `@pointer/shared` without errors
-- [ ] `@pointer/backend` can import types from `@pointer/shared` without errors
-- [ ] Old `fnm use 22 && npm run typecheck` still passes (Tauri code unchanged)
-- [ ] Old `fnm use 22 && npx vite build` still works (Tauri frontend unaffected)
+- [x] `fnm use 22 && pnpm install` succeeds and links all workspace packages (5 projects)
+- [x] `fnm use 22 && pnpm turbo run typecheck` passes with zero errors across all packages (4/4)
+- [x] `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html`
+- [x] `@pointer/renderer` can import types from `@pointer/shared` without errors (verified via typecheck)
+- [x] `@pointer/backend` can import types from `@pointer/shared` without errors (verified via typecheck)
+- [x] Old `fnm use 22 && npm run typecheck` still passes (Tauri code unchanged)
+- [x] Old `fnm use 22 && npx vite build` still works (Tauri frontend unaffected)
+- [x] `.phase` set to `PHASE=0 STATUS=complete`
 
 ---
 

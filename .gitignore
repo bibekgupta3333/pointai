@@ -6,5 +6,9 @@ src-tauri/target/
 *.app
 panel/*.app
 .DS_Store
-
 pointai/
+.turbo/
+apps/*/node_modules/
+packages/*/node_modules/
+apps/*/dist/
+packages/*/dist/

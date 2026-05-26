@@ -76,9 +76,9 @@ docs/
 - **Cross-platform matrix**: macOS (AX + osascript), Windows (UIA + PowerShell), Linux (AT-SPI + dbus) — all accounted for.
 - **CI/CD design**: GitHub Actions release workflow builds 4 targets (macOS arm64/x64, Windows x64, Linux x64) with platform-conditional signing.
 - **Existing codebase stable**: All Tauri v2 code in `src/` and `src-tauri/` works and is untouched.
+- **Phase 0 complete**: pnpm monorepo scaffolded with 4 packages, `packages/shared/` populated with all 57 IPC channels + 16 events + payload types + models, `packages/renderer/` frontend copied from `src/panel/` with types migrated to `@pointer/shared`, `apps/desktop/` Electron stubs. Turbo pipeline configured. All typecheck + build checks pass.
 
 ### Pending
-- **Phase 0**: pnpm monorepo scaffolding, `packages/shared/` IPC types, `turbo.json` — first migration step.
 - **Phase 1**: Electron shell (`apps/desktop/`), preload bridge, core IPC handlers, settings, storage, sessions.
 - **Phase 2**: Provider system + AI chat port (6 LLM providers, streaming, prompt building).
 - **Phase 3**: Cross-platform native features (accessibility, mouse, voice, suggestions, agent executor).

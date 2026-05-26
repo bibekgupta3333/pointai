@@ -1,0 +1,273 @@
+import { useCallback, useEffect, useReducer } from "react";
+import type { ContextInfo, Message } from "@pointer/shared";
+import { invoke } from "@tauri-apps/api/core";
+import { usePointerEvents } from "./usePointerEvents";
+import { INITIAL_STATE, reducer } from "./state";
+import {
+  Header,
+  ContextCard,
+  StatusStrip,
+  MessageList,
+  SuggestedActions,
+  ErrorCard,
+  EmptyState,
+  Footer,
+  Composer,
+} from "./components";
+import { FloatingBot } from "./components/FloatingBot";
+import { SetupWizard } from "./components/SetupWizard";
+import { SuggestionPopup } from "./components/SuggestionPopup";
+import { EditToast } from "./components/EditToast";
+
+function useAppState() {
+  return useReducer(reducer, INITIAL_STATE);
+}
+
+interface SessionData {
+  id: string;
+  provider: string;
+  context: {
+    activeApp: string;
+    cursorX: number;
+    cursorY: number;
+    selectedText: string;
+    regionPath: string | null;
+  };
+  messages: Array<{ role: string; content: string; timestamp: number }>;
+  status: string;
+}
+
+const SUGGESTED = [
+  "Explain this",
+  "Fix it",
+  "Summarize",
+];
+
+function useAgentResult(dispatch: ReturnType<typeof useAppState>[1]) {
+  useEffect(() => {
+    let cancelled = false;
+    let lastMtime = 0;
+
+    console.log("[pointer] useAgentResult: starting poll loop");
+
+    async function poll() {
+      try {
+        const homeDir = await invoke<string>("get_home_dir");
+        if (cancelled) return;
+        const jpath = `${homeDir}/.pointer/drawer/last-result.json`;
+
+        const mtime = await invoke<number>("check_mtime", { path: jpath });
+        if (mtime === 0 || mtime === lastMtime) return;
+        console.log("[pointer] useAgentResult: new result detected (mtime=" + mtime + ")");
+        lastMtime = mtime;
+
+        const json = await invoke<string>("read_file", { path: jpath });
+        if (!json || cancelled) return;
+        const last = JSON.parse(json);
+        if (!last.result) return;
+
+        if (cancelled) return;
+        const ctx: ContextInfo = {
+          activeApp: last.context?.activeApp ?? "Unknown",
+          cursorX: last.context?.cursorX ?? 0,
+          cursorY: last.context?.cursorY ?? 0,
+          selectedText: last.context?.selectedText ?? "",
+          regionPath: last.regionPath ?? null,
+        };
+        dispatch({ type: "SET_CONTEXT", context: ctx });
+
+        const resultText = last.result?.output ?? "";
+        if (resultText) {
+          console.log("[pointer] useAgentResult: result output_len=" + resultText.length);
+          dispatch({ type: "ADD_MESSAGE", role: "assistant", content: resultText, timestamp: Date.now() });
+        }
+
+          try {
+            const summary = await invoke<{ id: string }>("start_session", {
+              context: {
+                mode: last.regionPath ? "region" : "text",
+                activeApp: ctx.activeApp,
+                bundleId: "",
+                cursorX: ctx.cursorX,
+                cursorY: ctx.cursorY,
+                selectedText: ctx.selectedText,
+                regionPath: ctx.regionPath,
+                source: last.regionPath ? "region" : ctx.selectedText ? "selection" : "clipboard",
+                capturedAt: Math.floor(Date.now() / 1000),
+              },
+              prompt: null,
+            });
+            if (!cancelled) {
+              dispatch({ type: "SET_SESSION", sessionId: summary.id, provider: "opencode" });
+              dispatch({ type: "SET_STATUS", status: "done", statusText: "Ready" });
+            }
+          } catch (e) { console.error("[pointer] useAgentResult: start_session failed", e); }
+      } catch { /* no result yet */ }
+    }
+
+    const interval = setInterval(poll, 800);
+    poll();
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      console.log("[pointer] useAgentResult: stopping poll loop");
+    };
+  }, [dispatch]);
+}
+
+export function PanelApp() {
+  const [state, dispatch] = useAppState();
+  usePointerEvents(dispatch);
+  useAgentResult(dispatch);
+
+  const params = new URLSearchParams(window.location.search);
+  const windowMode = params.get("mode");
+
+  console.log("[pointer] PanelApp: render mode=" + windowMode + ", status=" + state.status + ", msgCount=" + state.messages.length);
+
+  // All hooks must be before early returns (rules-of-hooks)
+  // Restore last session on mount
+  useEffect(() => {
+    console.log("[pointer] PanelApp: mounted, mode=" + windowMode);
+    let cancelled = false;
+    (async () => {
+      try {
+        const s = await invoke<SessionData>("replay_last_session");
+        if (cancelled) return;
+        console.log("[pointer] PanelApp: restored session id=" + s.id + ", msgs=" + (s.messages?.length ?? 0));
+        const ctx: ContextInfo = {
+          activeApp: s.context.activeApp,
+          cursorX: s.context.cursorX,
+          cursorY: s.context.cursorY,
+          selectedText: s.context.selectedText,
+          regionPath: s.context.regionPath ?? null,
+        };
+        const msgs: Message[] = (s.messages ?? []).map((m: SessionData["messages"][0]) => ({
+          role: m.role as Message["role"],
+          content: m.content,
+          timestamp: m.timestamp,
+        }));
+        dispatch({ type: "REPLAY_SESSION", sessionId: s.id, provider: s.provider, context: ctx, messages: msgs });
+      } catch { console.log("[pointer] PanelApp: no session to restore"); }
+    })();
+    return () => {
+      cancelled = true;
+      console.log("[pointer] PanelApp: unmounting");
+    };
+  }, [dispatch, windowMode]);
+
+  // Esc → toggle mini mode
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        console.log("[pointer] PanelApp: ESC pressed -> toggle_mini");
+        invoke("toggle_mini").catch((e) => console.error("[pointer] PanelApp: toggle_mini failed", e));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // All callbacks must be defined before early returns (rules-of-hooks)
+  const handleSend = useCallback(
+    async (text: string) => {
+      if (!state.sessionId) {
+        console.log("[pointer] PanelApp: send skipped - no session");
+        return;
+      }
+      console.log("[pointer] PanelApp: send msg session=" + state.sessionId + ", text_len=" + text.length);
+      dispatch({ type: "ADD_MESSAGE", role: "user", content: text, timestamp: Date.now() });
+      dispatch({ type: "SET_STATUS", status: "streaming", statusText: "Thinking..." });
+      try {
+        await invoke("send_message", { sessionId: state.sessionId, message: text });
+        console.log("[pointer] PanelApp: send_message returned");
+      } catch (e) { console.error("[pointer] PanelApp: send_message error", e); }
+    },
+    [state.sessionId, dispatch],
+  );
+
+  const handleCancel = useCallback(async () => {
+    console.log("[pointer] PanelApp: cancel requested");
+    try { await invoke("cancel_provider"); console.log("[pointer] PanelApp: cancelled"); } catch (e) { console.error("[pointer] PanelApp: cancel failed", e); }
+  }, []);
+
+  const handleReset = useCallback(() => {
+    console.log("[pointer] PanelApp: reset");
+    dispatch({ type: "RESET" });
+  }, [dispatch]);
+
+  const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
+
+  // Mode-specific renders (hooks are all before this point)
+  if (windowMode === "suggestion") {
+    return <SuggestionPopup />;
+  }
+
+  if (windowMode === "bot") {
+    return <FloatingBot />;
+  }
+
+  if (windowMode === "setup") {
+    return <SetupWizard />;
+  }
+
+  if (windowMode === "toast") {
+    return <EditToast />;
+  }
+
+  const hasContent = state.messages.length > 0 || state.error !== null || state.status === "streaming";
+  const mode = hasContent ? "structured" : "empty" as const;
+  const canSend = state.status !== "streaming" && state.sessionId !== null && state.provider !== null;
+  const error = state.error;
+  const panelState = state.status === "error" ? "error"
+    : state.status === "streaming" ? "streaming"
+    : state.status === "done" ? "done"
+    : "idle";
+
+  return (
+    <main
+      id="content"
+      className="visible"
+      data-panel-state={panelState}
+      aria-live="polite"
+    >
+      <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />
+
+      {mode === "empty" ? <EmptyState /> : null}
+
+      {mode === "structured" ? (
+        <div className="structured-view">
+          {state.context ? <ContextCard context={state.context} /> : null}
+
+          <StatusStrip status={state.status} statusText={state.statusText} />
+
+          <MessageList messages={state.messages} status={state.status} />
+
+          {state.status === "done" && state.messages.length > 0 ? (
+            <SuggestedActions
+              actions={SUGGESTED.map((label) => ({ label, onAction: () => handleSuggestedAction(label) }))}
+            />
+          ) : null}
+
+          {error && state.status === "error" ? (
+            <ErrorCard error={error} onRetry={handleReset} onDismiss={() => dispatch({ type: "CLEAR_ERROR" })} />
+          ) : null}
+
+          <Composer
+            onSend={handleSend}
+            onCancel={handleCancel}
+            disabled={!canSend}
+            streaming={state.status === "streaming"}
+            placeholder={state.context?.regionPath
+              ? "Ask about this screenshot..."
+              : state.context?.selectedText
+                ? "Ask about this selection..."
+                : "Ask Pointer..."}
+          />
+
+          <Footer />
+        </div>
+      ) : null}
+    </main>
+  );
+}
