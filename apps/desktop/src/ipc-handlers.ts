@@ -3,6 +3,7 @@ import { statSync, readFileSync, existsSync, writeFileSync, readdirSync, unlinkS
 import { join, resolve } from "path";
 import { homedir } from "os";
 import { IPC, EVENTS } from "@pointer/shared";
+import type { ChunkPayload, DonePayload, ErrorPayload, StartPayload } from "@pointer/shared";
 import {
   StorageLayout,
   AppSettings,
@@ -16,8 +17,34 @@ import {
   credentialSet,
   credentialDelete,
   credentialGetMasked,
+  generateId,
+  nowSecs,
+  saveSession,
+  loadSession,
+  loadLastSession,
+  listSessions,
+  clearHistory as clearSessionHistory,
+  detectProvidersAsync,
+  getAdapter,
+  resolveModel,
+  cancelCurrentProvider,
+  setActiveProvider,
+  clearActiveProvider,
+  resolveProviderChain,
+  resolveAvailableProvider,
+  isAuthAppError,
+  probeProviderHealth,
+  pingProvider,
+  runCliProvider,
+  runApiProvider,
+  captureContext as captureCtx,
+  captureRegion as captureRegionCtx,
+  captureRegionCentered as captureRegionCenteredCtx,
+  getCursorPosition as getCursorPositionCtx,
+  buildTextPrompt,
+  buildRegionPrompt,
 } from "@pointer/backend";
-import type { AccessibilityProvider } from "@pointer/backend";
+import type { AccessibilityProvider, Session, CapturedContext } from "@pointer/backend";
 
 export interface WindowControls {
   toggleMini: () => void;
@@ -36,10 +63,20 @@ function getAccessibility(): AccessibilityProvider {
   return accessibilityProvider;
 }
 
+function getMainWindow(): BrowserWindow | null {
+  return BrowserWindow.getAllWindows()[0] ?? null;
+}
+
+function emit(channel: string, payload: unknown): void {
+  const win = getMainWindow();
+  if (win) {
+    win.webContents.send(channel, payload);
+  }
+}
+
 export function setupIpcHandlers(winCtl: WindowControls) {
   const storage = new StorageLayout();
 
-  // ── ensure dirs on first handler call ──
   storage.ensureDirs();
 
   // ── App ──
@@ -90,118 +127,245 @@ export function setupIpcHandlers(winCtl: WindowControls) {
 
   // ── Session ──
   ipcMain.handle("session:start", async (_e, { context, prompt }: { context: any; prompt?: string }) => {
-    const id = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const session = {
+    const id = generateId();
+    const session: Session = {
       id,
+      mode: "text",
       provider: "opencode",
-      model: "",
-      context,
-      messages: prompt ? [{ role: "user", content: prompt, timestamp: Date.now() }] : [],
-      status: "idle",
-      createdAt: Date.now(),
+      status: "active",
+      context: {
+        mode: "text",
+        activeApp: context?.activeApp ?? "unknown",
+        bundleId: context?.bundleId ?? "unknown",
+        cursorX: context?.cursorX ?? 0,
+        cursorY: context?.cursorY ?? 0,
+        selectedText: context?.selectedText ?? "",
+        regionPath: context?.regionPath ?? null,
+        source: "selection",
+        capturedAt: nowSecs(),
+      },
+      messages: prompt ? [{ role: "user", content: prompt, timestamp: nowSecs() }] : [],
+      createdAt: nowSecs(),
+      updatedAt: nowSecs(),
     };
-    writeFileSync(storage.sessionFile(id), JSON.stringify(session, null, 2), "utf-8");
-
-    const index = storage.readSessionIndex();
-    index.unshift({ id, provider: "opencode", model: "", createdAt: Date.now(), messageCount: session.messages.length, preview: prompt?.slice(0, 80) ?? "" });
-    storage.writeSessionIndex(index.slice(0, 100));
+    saveSession(storage, session);
     return { id };
   });
 
   ipcMain.handle("session:replay-last", async () => {
-    const index = storage.readSessionIndex();
-    if (index.length === 0) return null;
-    const latest = index[0];
-    const data = storage.readSessionFile(latest.id);
-    return data ?? null;
+    try {
+      const session = loadLastSession(storage);
+      return session;
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle("session:list", async (_e, { limit }: { limit?: number }) => {
-    const index = storage.readSessionIndex();
-    return index.slice(0, limit ?? 50);
+    return listSessions(storage, limit ?? 50);
   });
 
   ipcMain.handle("session:clear-history", async (_e, { scope }: { scope: string }) => {
-    if (scope === "all") {
-      for (const f of storage.listSessionFiles()) {
-        try { unlinkSync(join(storage.sessionsDir(), f)); } catch { /* ignore */ }
-      }
-      writeFileSync(storage.sessionIndexFile(), "[]", "utf-8");
-    }
+    clearSessionHistory(storage, scope);
     return true;
   });
 
   ipcMain.handle("session:export-html", async (_e, { sessionId }: { sessionId: string }) => {
-    const data = storage.readSessionFile(sessionId);
-    if (!data) return null;
-    const msgs = (data as any).messages ?? [];
-    const html = `<html><body style="background:#1a1a2e;color:#e0e0e0;font-family:sans-serif;padding:20px">
-      <h1>Session ${sessionId}</h1>
-      ${msgs.map((m: any) => `<div style="margin:8px 0"><strong>${m.role}:</strong> ${m.content}</div>`).join("\n")}
-    </body></html>`;
-    return html;
+    try {
+      const data = loadSession(storage, sessionId);
+      const msgs = data.messages ?? [];
+      const html = `<html><body style="background:#1a1a2e;color:#e0e0e0;font-family:sans-serif;padding:20px">
+        <h1>Session ${sessionId}</h1>
+        ${msgs.map((m: any) => `<div style="margin:8px 0"><strong>${m.role}:</strong> ${m.content}</div>`).join("\n")}
+      </body></html>`;
+      return html;
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle("session:truncate", async (_e, { sessionId, maxTokens }: { sessionId: string; maxTokens: number }) => {
-    const data = storage.readSessionFile(sessionId);
-    if (!data) return null;
-    const msgs = (data as any).messages ?? [];
-    let totalChars = 0;
-    const truncated = [];
-    for (const m of msgs) {
-      totalChars += (m.content ?? "").length;
-      if (totalChars > maxTokens * 4) break;
-      truncated.push(m);
+    try {
+      const data = loadSession(storage, sessionId);
+      const msgs = data.messages ?? [];
+      let totalChars = 0;
+      const truncated = [];
+      for (const m of msgs) {
+        totalChars += (m.content ?? "").length;
+        if (totalChars > maxTokens * 4) break;
+        truncated.push(m);
+      }
+      data.messages = truncated;
+      saveSession(storage, data);
+      return data;
+    } catch {
+      return null;
     }
-    (data as any).messages = truncated;
-    writeFileSync(storage.sessionFile(sessionId), JSON.stringify(data, null, 2), "utf-8");
-    return data;
   });
 
   // ── Context ──
-  ipcMain.handle("context:capture", async () => {
-    throw new Error("Not implemented in Phase 1");
+  ipcMain.handle("context:capture", async (_e, { mode }: { mode?: string }) => {
+    const captureMode = (mode as any) ?? "text";
+    const ctx = captureCtx(captureMode);
+    return ctx;
   });
-  ipcMain.handle("context:capture-region", async (_e, _args: { sound?: boolean }) => {
-    throw new Error("Not implemented in Phase 1");
+
+  ipcMain.handle("context:capture-region", async (_e, { sound }: { sound?: boolean }) => {
+    const path = captureRegionCtx(sound ?? false);
+    return { path };
   });
-  ipcMain.handle("context:capture-region-centered", async (_e, _args: { width?: number; height?: number }) => {
-    throw new Error("Not implemented in Phase 1");
+
+  ipcMain.handle("context:capture-region-centered", async (_e, { width, height }: { width?: number; height?: number }) => {
+    const path = captureRegionCenteredCtx(width, height);
+    return { path };
   });
+
   ipcMain.handle("context:get-cursor-position", async () => {
-    const cursor = screen.getCursorScreenPoint();
-    return { x: cursor.x, y: cursor.y };
+    return getCursorPositionCtx();
   });
 
   // ── Provider ──
   ipcMain.handle("provider:status", async () => {
-    return [
-      { id: "anthropic", label: "Anthropic", kind: "httpApi", available: true, credentialStatus: "none", supportsAgent: false },
-      { id: "openai", label: "OpenAI", kind: "httpApi", available: true, credentialStatus: "none", supportsAgent: false },
-      { id: "google", label: "Google", kind: "httpApi", available: true, credentialStatus: "none", supportsAgent: false },
-    ];
+    return detectProvidersAsync();
   });
+
   ipcMain.handle("provider:set", async (_e, { providerId }: { providerId: string }) => {
     const s = saveSettings({ provider: providerId });
     return s;
   });
-  ipcMain.handle("provider:send-message", async (_e, _args: { sessionId: string; message: string }) => {
-    throw new Error("Not implemented in Phase 2");
+
+  ipcMain.handle("provider:send-message", async (_e, { sessionId, message }: { sessionId: string; message: string }) => {
+    const settings = loadSettings();
+    const primaryProvider = settings.provider || "claude";
+    const chain = resolveProviderChain(primaryProvider);
+    const resolved = await resolveAvailableProvider(chain);
+
+    if (!resolved) {
+      const errPayload: ErrorPayload = {
+        sessionId,
+        error: "NO_AVAILABLE_PROVIDER",
+        message: "No provider is available — check your credentials",
+      };
+      emit(EVENTS.PROVIDER_ERROR, errPayload);
+      return null;
+    }
+
+    const { providerId, apiKey } = resolved;
+    const adapter = getAdapter(providerId);
+    if (!adapter) {
+      const errPayload: ErrorPayload = {
+        sessionId,
+        error: "UNSUPPORTED_PROVIDER",
+        message: `Provider ${providerId} not found`,
+      };
+      emit(EVENTS.PROVIDER_ERROR, errPayload);
+      return null;
+    }
+
+    const settings2 = loadSettings();
+    const model = resolveModel(providerId, (settings2 as any).providerModels ?? {});
+
+    const controller = new AbortController();
+    setActiveProvider(sessionId, controller);
+
+    const startPayload: StartPayload = { sessionId, provider: providerId };
+    emit(EVENTS.PROVIDER_START, startPayload);
+
+    const startTime = Date.now();
+
+    try {
+      let fullText = "";
+
+      if (adapter.kind === "cli" && adapter.buildCommand) {
+        const generator = runCliProvider(providerId, message, undefined, controller.signal);
+        for await (const chunk of generator) {
+          fullText += chunk;
+          const chunkPayload: ChunkPayload = { sessionId, chunk };
+          emit(EVENTS.PROVIDER_CHUNK, chunkPayload);
+        }
+      } else if (adapter.kind === "httpApi" && adapter.buildChatRequest) {
+        const request = adapter.buildChatRequest(message, model, apiKey);
+        const generator = runApiProvider(request, undefined, controller.signal);
+        for await (const chunk of generator) {
+          fullText += chunk;
+          const chunkPayload: ChunkPayload = { sessionId, chunk };
+          emit(EVENTS.PROVIDER_CHUNK, chunkPayload);
+        }
+      } else {
+        throw new Error(`Provider ${providerId} has no build method`);
+      }
+
+      const elapsedSecs = (Date.now() - startTime) / 1000;
+
+      const donePayload: DonePayload = {
+        sessionId,
+        fullText,
+        elapsedSecs,
+      };
+      emit(EVENTS.PROVIDER_DONE, donePayload);
+
+      try {
+        const session = loadSession(storage, sessionId);
+        session.messages.push({ role: "user", content: message, timestamp: nowSecs() });
+        session.messages.push({ role: "assistant", content: fullText, timestamp: nowSecs() });
+        session.updatedAt = nowSecs();
+        session.status = "complete";
+        saveSession(storage, session);
+        emit(EVENTS.SESSION_UPDATED, { sessionId });
+      } catch { /* session save is best-effort */ }
+
+      return fullText;
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const errorCode = err instanceof Error && "code" in err ? (err as any).code : "UNKNOWN_ERROR";
+      const errPayload: ErrorPayload = {
+        sessionId,
+        error: errorCode,
+        message: errorMessage,
+      };
+      emit(EVENTS.PROVIDER_ERROR, errPayload);
+
+      try {
+        const session = loadSession(storage, sessionId);
+        session.status = "failed";
+        session.updatedAt = nowSecs();
+        saveSession(storage, session);
+      } catch { /* ignore */ }
+
+      return null;
+    } finally {
+      clearActiveProvider();
+    }
   });
+
   ipcMain.handle("provider:cancel", async () => {
-    // noop in Phase 1
+    cancelCurrentProvider();
   });
-  ipcMain.handle("provider:models", async () => {
-    return [];
+
+  ipcMain.handle("provider:models", async (_e, { providerId }: { providerId: string }) => {
+    const adapter = getAdapter(providerId);
+    return adapter ? adapter.availableModels : [];
   });
-  ipcMain.handle("provider:set-model", async (_e, _args: { providerId: string; modelId: string }) => {
-    // noop in Phase 2
+
+  ipcMain.handle("provider:set-model", async (_e, { providerId, modelId }: { providerId: string; modelId: string }) => {
+    const settings = loadSettings();
+    const providerModels = (settings as any).providerModels ?? {};
+    providerModels[providerId] = modelId;
+    saveSettings({ ...(settings as any), providerModels } as any);
   });
-  ipcMain.handle("provider:ping", async () => {
-    return true;
+
+  ipcMain.handle("provider:ping", async (_e, { providerId }: { providerId: string }) => {
+    return pingProvider(providerId);
   });
+
   ipcMain.handle("provider:health", async () => {
-    return { healthy: true, providers: {} };
+    const providers = ["opencode", "codex", "chatgpt", "claude", "gemini", "openrouter"];
+    const results: Record<string, any> = {};
+    for (const pid of providers) {
+      results[pid] = await probeProviderHealth(pid);
+    }
+    const healthy = Object.values(results).some((r: any) => r.healthy);
+    return { healthy, providers: results };
   });
 
   // ── Settings ──
@@ -290,7 +454,6 @@ export function setupIpcHandlers(winCtl: WindowControls) {
     return win?.isVisible() ?? false;
   });
 
-  // ── Window Controls (renderer-facing) ──
   ipcMain.handle("window:close", async () => {
     const win = BrowserWindow.getAllWindows()[0];
     win?.close();
@@ -307,9 +470,8 @@ export function setupIpcHandlers(winCtl: WindowControls) {
     else win?.maximize();
   });
 
-  ipcMain.handle("window:start-drag", async (e) => {
-    const win = BrowserWindow.getAllWindows()[0];
-    win?.webContents.send(EVENTS.WINDOW_STATE_CHANGED, { dragging: true });
+  ipcMain.handle("window:start-drag", async () => {
+    emit(EVENTS.WINDOW_STATE_CHANGED, { dragging: true });
   });
 
   ipcMain.handle("window:hide", async () => {
