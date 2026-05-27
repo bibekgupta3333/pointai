@@ -18,8 +18,11 @@ export async function transcribeAudio(audioBase64: string): Promise<string> {
     });
     return result.trim();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Transcription failed: ${msg}`);
+    if (err instanceof Error) {
+      err.message = `Transcription failed: ${err.message}`;
+      throw err;
+    }
+    throw err;
   } finally {
     if (existsSync(tmpFile)) {
       try { unlinkSync(tmpFile); } catch { /* best-effort cleanup */ }

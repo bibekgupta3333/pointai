@@ -24,6 +24,7 @@ import {
   loadLastSession,
   listSessions,
   clearHistory as clearSessionHistory,
+  truncateSession as truncateSessionFn,
   detectProvidersAsync,
   getAdapter,
   resolveModel,
@@ -205,17 +206,9 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   ipcMain.handle("session:truncate", async (_e, { sessionId, maxTokens }: { sessionId: string; maxTokens: number }) => {
     try {
       const data = loadSession(storage, sessionId);
-      const msgs = data.messages ?? [];
-      let totalChars = 0;
-      const truncated = [];
-      for (const m of msgs) {
-        totalChars += (m.content ?? "").length;
-        if (totalChars > maxTokens * 4) break;
-        truncated.push(m);
-      }
-      data.messages = truncated;
-      saveSession(storage, data);
-      return data;
+      const truncated = truncateSessionFn(data, { maxTokens: maxTokens ?? 4096 });
+      saveSession(storage, truncated);
+      return truncated;
     } catch {
       return null;
     }
@@ -553,7 +546,7 @@ export function setupIpcHandlers(winCtl: WindowControls) {
 
   ipcMain.handle("accessibility:start-monitoring", async () => {
     const state = getAccessibilityState();
-    await state.start((event) => {
+    await state.start((event: any) => {
       emit(EVENTS.SELECTION_DETECTED, event);
     });
   });

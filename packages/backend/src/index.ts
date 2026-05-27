@@ -22,8 +22,10 @@ export {
   loadLastSession,
   listSessions,
   clearHistory,
+  truncateMessages,
+  truncateSession,
 } from "./session/index.js";
-export type { Session, SessionMessage, SessionSummary, CapturedContext, CaptureMode, SessionStatus } from "./session/index.js";
+export type { Session, SessionMessage, SessionSummary, CapturedContext, CaptureMode, SessionStatus, TruncateOptions } from "./session/index.js";
 
 // Phase 2 — Provider
 export {

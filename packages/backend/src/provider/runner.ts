@@ -167,7 +167,7 @@ async function* streamStdout(
   const reader = child.stdout as NodeJS.ReadableStream;
   const chunks: string[] = [];
   let resolveChunk: ((value: string | null) => void) | null = null;
-  let waitForChunk: Promise<string | null> | null = null;
+  let waitForChunk: Promise<string | null> | null;
 
   reader.on("data", (data: Buffer) => {
     const text = data.toString("utf-8");

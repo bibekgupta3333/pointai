@@ -209,3 +209,6 @@ export function clearHistory(storage: StorageLayout, scope: string): void {
     }
   }
 }
+
+export { truncateMessages, truncateSession } from "./truncate.js";
+export type { TruncateOptions } from "./truncate.js";

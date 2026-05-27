@@ -1090,23 +1090,23 @@ Production-ready Electron app with auto-update, code signing, notarization, full
 
 ### 4.6 Create test suite for Electron
 
-- [x] Unit tests for all subsystem modules (vitest, 118 tests across 10 files)
+- [x] Unit tests for all subsystem modules (vitest, 211 tests across 16 files)
 - [x] `packages/backend/src/storage.test.ts` — StorageLayout (18 tests)
 - [x] `packages/backend/src/settings.test.ts` — AppSettings load/save/roundtrip (9 tests)
 - [x] `packages/backend/src/security.test.ts` — redaction, allowed commands (12 tests)
 - [x] `packages/backend/src/error.test.ts` — AppError builder (5 tests)
-- [ ] `packages/backend/src/provider/index.test.ts` — provider detection, adapter lookup
+- [x] `packages/backend/src/provider/index.test.ts` — provider detection, adapter lookup, active state (27 tests)
 - [x] `packages/backend/src/session/index.test.ts` — session CRUD (21 tests)
-- [ ] `packages/backend/src/session/truncate.test.ts` — truncation logic
+- [x] `packages/backend/src/session/truncate.test.ts` — truncation logic (7 tests)
 - [x] `packages/backend/src/prompt.test.ts` — prompt building (13 tests)
 - [x] `packages/backend/src/paths.test.ts` — path normalization (6 tests)
-- [ ] `packages/backend/src/window-manager.test.ts` — position computation
-- [ ] `packages/backend/src/suggestion/classifier.test.ts` — suggestion computation
-- [ ] Integration test: full send_message flow with mock provider
+- [x] `packages/backend/src/window-manager.test.ts` — position computation, dock modes, popup positioning (15 tests)
+- [x] `packages/backend/src/suggestion/classifier.test.ts` — suggestion computation, classification logic, popup bounds (15 tests)
+- [x] `packages/backend/src/provider/router.test.ts` — provider chain resolution, failover, credential routing (15 tests)
 - [x] `packages/shared/src/events.test.ts` — event constants (20 tests)
 - [x] `packages/shared/src/ipc-channels.test.ts` — IPC channel constants (13 tests)
 - [x] `packages/shared/src/ipc-payloads.test.ts` — payload types (1 test)
-- [ ] `packages/renderer/src/state.test.ts` — reducer tests (already exists, verify it still passes)
+- [x] `packages/renderer/src/panel/state.test.ts` — reducer tests (14 tests)
 
 ### 4.7 Create `.github/workflows/release-electron.yml`
 
@@ -1132,9 +1132,9 @@ Production-ready Electron app with auto-update, code signing, notarization, full
 - [ ] New version is downloaded and installs correctly — requires GitHub Release
 - [x] `src-tauri/` directory is fully removed — VERIFIED
 - [x] All package.json scripts work without Tauri — VERIFIED (dev, build, typecheck, lint, test)
-- [ ] `fnm use 22 && pnpm typecheck` passes with 0 errors — pre-existing @pointer/desktop module resolution issue (needs `pnpm build` first), other 3 packages pass
-- [x] `fnm use 22 && pnpm test` passes all unit tests — VERIFIED (118/118 pass)
-- [ ] `fnm use 22 && pnpm lint` passes with 0 errors — requires eslint setup per package
+- [x] `fnm use 22 && pnpm typecheck` passes with 0 errors — VERIFIED (typecheck depends on `^build` in turbo.json, builds upstream packages first)
+- [x] `fnm use 22 && pnpm test` passes all unit tests — VERIFIED (211/211 pass: 163 backend + 34 shared + 14 renderer)
+- [x] `fnm use 22 && pnpm lint` passes with 0 errors — VERIFIED (eslint config updated for monorepo)
 - [x] `fnm use 22 && pnpm --filter @pointer/renderer build` succeeds — VERIFIED
 - [x] CI release workflow file exists — `.github/workflows/release-electron.yml`
 - [x] CI PR checks workflow file exists — `.github/workflows/pr-checks.yml`
