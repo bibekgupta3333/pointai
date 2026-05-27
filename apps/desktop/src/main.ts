@@ -1,6 +1,7 @@
 import { app, BrowserWindow, globalShortcut, screen, session } from "electron";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { autoUpdater } from "electron-updater";
 import { setupIpcHandlers } from "./ipc-handlers.js";
 import { EVENTS } from "@pointer/shared";
 
@@ -144,6 +145,43 @@ function ensureVisible() {
   }
 }
 
+autoUpdater.autoDownload = false;
+autoUpdater.autoInstallOnAppQuit = true;
+
+autoUpdater.on("error", (err) => {
+  console.error("[auto-updater]", err.message);
+});
+
+autoUpdater.on("checking-for-update", () => {
+  console.log("[auto-updater] checking for update");
+});
+
+autoUpdater.on("update-available", (info) => {
+  console.log("[auto-updater] update available:", info.version);
+  const win = BrowserWindow.getAllWindows()[0];
+  win?.webContents.send(EVENTS.UPDATE_AVAILABLE, { version: info.version, releaseDate: info.releaseDate });
+});
+
+autoUpdater.on("update-not-available", () => {
+  console.log("[auto-updater] no update available");
+});
+
+autoUpdater.on("download-progress", (progress) => {
+  const win = BrowserWindow.getAllWindows()[0];
+  win?.webContents.send(EVENTS.UPDATE_DOWNLOAD_PROGRESS, {
+    percent: progress.percent,
+    bytesPerSecond: progress.bytesPerSecond,
+    total: progress.total,
+    transferred: progress.transferred,
+  });
+});
+
+autoUpdater.on("update-downloaded", (info) => {
+  console.log("[auto-updater] update downloaded:", info.version);
+  const win = BrowserWindow.getAllWindows()[0];
+  win?.webContents.send(EVENTS.UPDATE_DOWNLOADED, { version: info.version });
+});
+
 app.on("ready", () => {
   setupIpcHandlers({ toggleMini, setWindowPosition, focusMainPanel, ensureVisible, isMini: () => isMini });
 
@@ -154,6 +192,10 @@ app.on("ready", () => {
     focusMainPanel();
     mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
   });
+
+  if (!isDev) {
+    autoUpdater.checkForUpdatesAndNotify();
+  }
 
   if (process.platform === "darwin") {
     app.dock?.hide();

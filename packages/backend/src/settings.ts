@@ -68,7 +68,7 @@ let cachedSettings: AppSettings = { ...DEFAULT_SETTINGS };
 export function loadSettings(): AppSettings {
   const fp = settingsFilePath();
   if (!existsSync(fp)) {
-    saveSettings(cachedSettings);
+    writeFileSync(fp, JSON.stringify(cachedSettings, null, 2), "utf-8");
     return cachedSettings;
   }
 

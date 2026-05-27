@@ -9,14 +9,15 @@ directories:
 files:
   - dist/**/*
   - apps/desktop/dist/**/*
-  - packages/backend/src/**/*.js
-  - packages/shared/src/**/*.js
-  - "!node_modules/**/*"
+  - packages/backend/dist/**/*
+  - packages/shared/dist/**/*
 
 extraMetadata:
   main: apps/desktop/dist/main.js
 
 mac:
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -25,16 +26,22 @@ mac:
   category: public.app-category.utilities
   hardenedRuntime: true
   gatekeeperAssess: false
+  identity: null
   extendInfo:
     NSAppleEventsUsageDescription: "Pointer uses Apple Events to communicate with other applications."
     NSMicrophoneUsageDescription: "Pointer uses the microphone for voice input."
   asar: true
+  asarUnpack:
+    - "node_modules/robotjs/**"
+    - "node_modules/keytar/**"
 
 dmg:
   sign: true
   artifactName: pointer-panel-${version}-${arch}.dmg
   title: "Pointer Panel ${version}"
   icon: build/icon.icns
+
+# afterSign: scripts/notarize.js  # requires Apple Developer ID — uncomment when you have certs
 
 win:
   target:

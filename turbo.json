@@ -6,7 +6,7 @@
       "outputs": ["dist/**", ".turbo/**"]
     },
     "typecheck": {
-      "dependsOn": ["^build"],
+      "dependsOn": [],
       "outputs": []
     },
     "lint": {
@@ -14,8 +14,12 @@
       "outputs": []
     },
     "test": {
-      "dependsOn": ["build"],
+      "dependsOn": [],
       "outputs": []
+    },
+    "test:watch": {
+      "cache": false,
+      "persistent": true
     },
     "dev": {
       "dependsOn": ["^build"],

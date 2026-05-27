@@ -3,16 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "src/main.ts",
+  "main": "dist/main.js",
   "scripts": {
-    "build:preload": "esbuild src/preload.ts --outfile=dist/preload.js --bundle --platform=node --format=esm --external:electron",
+    "build:preload": "esbuild src/preload.ts --outfile=dist/preload.js --bundle --platform=browser --format=esm --external:electron",
+    "build:main": "esbuild src/main.ts --outfile=dist/main.js --bundle --platform=node --format=cjs --external:electron --tsconfig=tsconfig.json",
+    "build": "pnpm build:preload && pnpm build:main",
     "dev": "pnpm build:preload && NODE_OPTIONS='--import tsx/esm' electron .",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src/"
   },
   "dependencies": {
     "@pointer/backend": "workspace:*",
-    "@pointer/shared": "workspace:*"
+    "@pointer/shared": "workspace:*",
+    "electron-updater": "^6.8.3"
   },
   "devDependencies": {
     "electron": "^34.0.0",

@@ -18,6 +18,8 @@ export const EVENTS = {
   TOOL_DENIED: "pointer://tool-denied",
   DOWNLOAD_PROGRESS: "pointer://download-progress",
   UPDATE_AVAILABLE: "pointer://update-available",
+  UPDATE_DOWNLOAD_PROGRESS: "pointer://update-download-progress",
+  UPDATE_DOWNLOADED: "pointer://update-downloaded",
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];
