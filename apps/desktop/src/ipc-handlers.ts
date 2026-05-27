@@ -44,6 +44,15 @@ import {
   buildTextPrompt,
   buildRegionPrompt,
 } from "@pointer/backend";
+import {
+  AccessibilityState,
+  getMouseMonitor,
+  getSuggestionState,
+  getTtsPlayer,
+  transcribeAudio,
+  getApprovalState,
+  WindowManager,
+} from "@pointer/backend";
 import type { AccessibilityProvider, Session, CapturedContext } from "@pointer/backend";
 
 export interface WindowControls {
@@ -55,12 +64,21 @@ export interface WindowControls {
 }
 
 let accessibilityProvider: AccessibilityProvider | null = null;
+let accessibilityState: AccessibilityState | null = null;
+const ttsPlayer = getTtsPlayer();
 
 function getAccessibility(): AccessibilityProvider {
   if (!accessibilityProvider) {
     accessibilityProvider = createAccessibilityProvider();
   }
   return accessibilityProvider;
+}
+
+function getAccessibilityState(): AccessibilityState {
+  if (!accessibilityState) {
+    accessibilityState = new AccessibilityState();
+  }
+  return accessibilityState;
 }
 
 function getMainWindow(): BrowserWindow | null {
@@ -402,10 +420,18 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   });
 
   // ── Voice ──
-  ipcMain.handle("voice:speak", async () => { /* Phase 3 */ });
-  ipcMain.handle("voice:stop-speaking", async () => { /* Phase 3 */ });
-  ipcMain.handle("voice:is-speaking", async () => false);
-  ipcMain.handle("voice:transcribe", async () => { throw new Error("Not implemented in Phase 1"); });
+  ipcMain.handle("voice:speak", async (_e, { text }: { text: string }) => {
+    await ttsPlayer.speak(text);
+  });
+  ipcMain.handle("voice:stop-speaking", async () => {
+    ttsPlayer.stop();
+  });
+  ipcMain.handle("voice:is-speaking", async () => {
+    return ttsPlayer.isSpeaking();
+  });
+  ipcMain.handle("voice:transcribe", async (_e, { audioBase64 }: { audioBase64: string }) => {
+    return transcribeAudio(audioBase64);
+  });
 
   // ── System ──
   ipcMain.handle("system:open-settings", async (_e, { pane }: { pane: string }) => {
@@ -487,8 +513,12 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   });
 
   // ── Agent ──
-  ipcMain.handle("agent:approve", async () => { /* Phase 3 */ });
-  ipcMain.handle("agent:deny", async () => { /* Phase 3 */ });
+  ipcMain.handle("agent:approve", async () => {
+    getApprovalState().respond(true);
+  });
+  ipcMain.handle("agent:deny", async () => {
+    getApprovalState().respond(false);
+  });
 
   // ── Accessibility ──
   ipcMain.handle("accessibility:frontmost-pid", async () => {
@@ -522,26 +552,110 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   });
 
   ipcMain.handle("accessibility:start-monitoring", async () => {
-    const ax = getAccessibility();
-    await ax.startMonitoring();
+    const state = getAccessibilityState();
+    await state.start((event) => {
+      emit(EVENTS.SELECTION_DETECTED, event);
+    });
   });
 
   ipcMain.handle("accessibility:stop-monitoring", async () => {
-    const ax = getAccessibility();
-    await ax.stopMonitoring();
+    const state = getAccessibilityState();
+    state.stop();
   });
 
   // ── Suggestion ──
-  ipcMain.handle("suggestion:handle-selection", async () => {
-    throw new Error("Not implemented in Phase 2");
+  const suggestionState = getSuggestionState();
+
+  ipcMain.handle("suggestion:handle-selection", async (_e, { pid, selectedText, appName, selectionBounds }: any) => {
+    const screenSize = { width: 1920, height: 1080 };
+    try {
+      const s = screen.getPrimaryDisplay().workAreaSize;
+      screenSize.width = s.width;
+      screenSize.height = s.height;
+    } catch { /* fallback */ }
+    return suggestionState.handleTextSelection(
+      { pid, selectedText, appName, selectionBounds },
+      screenSize,
+    );
   });
+
   ipcMain.handle("suggestion:trigger-clipboard", async () => {
-    throw new Error("Not implemented in Phase 2");
+    return suggestionState.triggerSelectionViaClipboard();
   });
+
   ipcMain.handle("suggestion:get-data", async () => {
-    return null;
+    return suggestionState.getSuggestionData();
   });
-  ipcMain.handle("suggestion:execute", async () => {
-    throw new Error("Not implemented in Phase 2");
+
+  ipcMain.handle("suggestion:execute", async (_e, args: { pid: number; promptTemplate: string; selectedText: string; isEditAction: boolean }) => {
+    const { pid, promptTemplate, selectedText, isEditAction } = args;
+    const prompt = promptTemplate.replace("{text}", selectedText);
+
+    if (isEditAction) {
+      const ax = getAccessibility();
+      const { runApiProvider } = await import("@pointer/backend");
+      const { getAdapter, resolveModel } = await import("@pointer/backend");
+      const settings = loadSettings();
+      const providerId = settings.provider || "claude";
+      const { probeProviderHealth } = await import("@pointer/backend");
+      const health = await probeProviderHealth(providerId);
+      if (!health.healthy) throw new Error(`Provider ${providerId} is not healthy`);
+
+      const { credentialGetMasked } = await import("@pointer/backend");
+      const apiKey = await credentialGetMasked(providerId);
+      const adapter = getAdapter(providerId);
+      if (!adapter || adapter.kind !== "httpApi" || !adapter.buildChatRequest) {
+        throw new Error(`Provider ${providerId} not available for text generation`);
+      }
+
+      const model = resolveModel(providerId, (loadSettings() as any).providerModels ?? {});
+      const request = adapter.buildChatRequest(prompt, model, apiKey ?? "");
+      let result = "";
+      for await (const chunk of runApiProvider(request, undefined, new AbortController().signal)) {
+        result += chunk;
+      }
+      await ax.replaceSelectedText(pid, result);
+      return result;
+    }
+
+    const sessionId = generateId();
+    const startPayload: StartPayload = { sessionId, provider: "suggestion" };
+    emit(EVENTS.PROVIDER_START, startPayload);
+
+    try {
+      const settings = loadSettings();
+      const providerId = settings.provider || "claude";
+      const chain = resolveProviderChain(providerId);
+      const resolved = await resolveAvailableProvider(chain);
+      if (!resolved) throw new Error("No available provider");
+
+      const { providerId: pid2, apiKey } = resolved;
+      const adapter = getAdapter(pid2);
+      if (!adapter) throw new Error(`Provider ${pid2} not found`);
+
+      const model = resolveModel(pid2, (loadSettings() as any).providerModels ?? {});
+      const controller = new AbortController();
+      setActiveProvider(sessionId, controller);
+
+      let fullText = "";
+      if (adapter.kind === "httpApi" && adapter.buildChatRequest) {
+        const request = adapter.buildChatRequest(prompt, model, apiKey ?? "");
+        for await (const chunk of runApiProvider(request, undefined, controller.signal)) {
+          fullText += chunk;
+          emit(EVENTS.PROVIDER_CHUNK, { sessionId, chunk });
+        }
+      } else {
+        throw new Error(`Cannot execute suggestion with provider ${pid2}`);
+      }
+
+      emit(EVENTS.PROVIDER_DONE, { sessionId, fullText, elapsedSecs: 0 });
+      return fullText;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emit(EVENTS.PROVIDER_ERROR, { sessionId, error: "SUGGESTION_FAILED", message: msg });
+      return null;
+    } finally {
+      clearActiveProvider();
+    }
   });
 }
