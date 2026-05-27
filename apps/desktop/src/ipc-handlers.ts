@@ -485,8 +485,12 @@ export function setupIpcHandlers(winCtl: WindowControls) {
 
   ipcMain.handle("window:toggle-maximize", async () => {
     const win = BrowserWindow.getAllWindows()[0];
-    if (win?.isMaximized()) win.unmaximize();
-    else win?.maximize();
+    if (!win) return;
+    if (win.isFullScreen()) {
+      win.setFullScreen(false);
+    } else {
+      win.setFullScreen(true);
+    }
   });
 
   ipcMain.handle("window:start-drag", async () => {

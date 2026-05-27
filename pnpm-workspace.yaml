@@ -2,6 +2,11 @@ packages:
   - "apps/*"
   - "packages/*"
 
+allowBuilds:
+  chromedriver: true
+  edgedriver: true
+  geckodriver: true
+
 onlyBuiltDependencies:
   - electron
   - esbuild

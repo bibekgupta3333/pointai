@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { ElectronAPI } from "../../electron-api";
 
 interface HeaderProps {
@@ -36,39 +36,15 @@ function TrafficDot({ onClick, color, icon, label }: {
 }
 
 export function Header({ provider, status, onReset }: HeaderProps) {
-  const headerRef = useRef<HTMLDivElement>(null);
   const [showSettings, setShowSettings] = useState(false);
   const api = window.electronAPI!;
-
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (
-        target.closest(".chat-header__traffic") ||
-        target.closest(".chat-header__btn") ||
-        target.closest(".chat-header__provider") ||
-        target.closest(".traffic-light") ||
-        target.closest("button") ||
-        target.closest(".provider-selector")
-      ) {
-        return;
-      }
-      api.startDrag().catch(() => {});
-    };
-
-    el.addEventListener("mousedown", onDown);
-    return () => el.removeEventListener("mousedown", onDown);
-  }, [api]);
 
   const handleProviderSelect = useCallback((providerId: string) => {
     api.setProvider(providerId).catch(() => {});
   }, [api]);
 
   return (
-    <div className="chat-header" ref={headerRef}>
+    <div className="chat-header">
       <div className="chat-header__traffic">
         <TrafficDot onClick={() => api.closeWindow()} color="rgba(255,95,87,0.9)" icon="M1.5 1.5l3 3M4.5 1.5l-3 3" label="Close" />
         <TrafficDot onClick={() => api.minimizeWindow()} color="rgba(255,189,46,0.9)" icon="M1 3h4" label="Minimize" />

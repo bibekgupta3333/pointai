@@ -168,6 +168,22 @@ export function PanelApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Track maximize state to disable header drag region when maximized
+  // (prevents macOS from un-maximizing the window on header click)
+  const [maximized, setMaximized] = useReducer(
+    (_state: boolean, action: { maximized: boolean }) => action.maximized,
+    false,
+  );
+
+  useEffect(() => {
+    const cleanup = window.electronAPI!.on("pointer://window-state-changed", (payload: any) => {
+      if (payload && typeof payload.maximized === "boolean") {
+        setMaximized(payload);
+      }
+    });
+    return cleanup;
+  }, []);
+
   // All callbacks must be defined before early returns (rules-of-hooks)
   const handleSend = useCallback(
     async (text: string) => {
@@ -229,6 +245,7 @@ export function PanelApp() {
       id="content"
       className="visible"
       data-panel-state={panelState}
+      data-maximized={maximized || undefined}
       aria-live="polite"
     >
       <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />

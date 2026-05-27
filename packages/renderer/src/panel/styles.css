@@ -25,6 +25,10 @@
 
 html, body, #root { width: 100%; height: 100%; }
 
+html {
+  background: var(--bg);
+}
+
 body {
   pointer-events: none;
   background: var(--bg);
@@ -39,24 +43,18 @@ body {
 
 #root {
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  align-items: stretch;
+  justify-content: stretch;
   padding: 0;
 }
 
 #content {
   pointer-events: auto;
   width: 100%;
-  max-width: 420px;
   height: 100vh;
-  max-height: 580px;
-  min-height: 0;
   background: var(--surface);
   backdrop-filter: blur(40px) saturate(1.3);
   -webkit-backdrop-filter: blur(40px) saturate(1.3);
-  border-radius: var(--radius-xl);
-  border: 0.5px solid var(--border);
-  box-shadow: 0 0 0 0.5px rgba(255,255,255,0.05), 0 22px 70px rgba(0,0,0,0.55);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -85,6 +83,12 @@ body {
   padding: 10px 14px 8px;
   flex-shrink: 0;
   min-height: 36px;
+  -webkit-app-region: drag;
+}
+
+/* Disable drag region when maximized so macOS doesn't restore window on header click */
+#content[data-maximized] .chat-header {
+  -webkit-app-region: no-drag;
 }
 
 .chat-header__traffic {
@@ -93,10 +97,12 @@ body {
   gap: 7px;
   padding: 0;
   min-width: 52px;
+  -webkit-app-region: no-drag;
 }
 
 .traffic-light {
   position: relative;
+  -webkit-app-region: no-drag;
 }
 
 .traffic-light:hover .traffic-icon {
@@ -131,6 +137,7 @@ body {
   padding: 1px 6px;
   border-radius: 4px;
   white-space: nowrap;
+  -webkit-app-region: no-drag;
 }
 
 .chat-header__btn {
@@ -146,6 +153,7 @@ body {
   justify-content: center;
   transition: all 0.12s;
   flex-shrink: 0;
+  -webkit-app-region: no-drag;
 }
 
 .chat-header__btn:hover {

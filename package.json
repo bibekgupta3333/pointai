@@ -2,14 +2,13 @@
   "name": "pointer",
   "version": "0.2.0",
   "private": true,
-  "type": "module",
   "packageManager": "pnpm@11.3.0",
   "description": "Cursor-aware desktop AI operator — understands what's under your cursor and acts on it",
   "scripts": {
-    "dev": "turbo run dev --parallel",
+    "dev": "pnpm --filter @pointer/desktop dev",
     "dev:electron": "pnpm --filter @pointer/desktop dev",
     "build": "turbo run build",
-    "build:electron": "pnpm build && pnpm --filter @pointer/renderer build",
+    "build:electron": "pnpm --filter @pointer/desktop build",
     "package": "electron-builder --config electron-builder.yml",
     "package:mac": "electron-builder --config electron-builder.yml --mac",
     "package:win": "electron-builder --config electron-builder.yml --win",
@@ -20,7 +19,9 @@
     "lint": "turbo run lint",
     "lint:fix": "eslint --fix",
     "test": "turbo run test",
-    "test:watch": "turbo run test:watch"
+    "test:watch": "turbo run test:watch",
+    "test:e2e": "NODE_ENV=production node e2e/specs/window-management.pw-runner.mjs",
+    "pretest:e2e": "pnpm build"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -28,14 +29,18 @@
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.7.0",
+    "concurrently": "^9.2.1",
+    "electron": "^34.5.8",
     "eslint": "^10.4.0",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "playwright": "^1.60.0",
     "prettier": "^3.0.0",
     "turbo": "^2.0.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.59.4",
     "vite": "^6.0.0",
-    "vitest": "^3.0.0"
+    "vitest": "^3.0.0",
+    "wait-on": "^9.0.10"
   },
   "dependencies": {
     "react": "^19.2.6",

@@ -1,12 +1,8 @@
 import { app, BrowserWindow, globalShortcut, screen, session } from "electron";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
 import { autoUpdater } from "electron-updater";
 import { setupIpcHandlers } from "./ipc-handlers.js";
 import { EVENTS } from "@pointer/shared";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== "production";
 
@@ -27,10 +23,10 @@ function createMainWindow(): BrowserWindow {
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: false,
+    minWidth: 320,
+    minHeight: 400,
     hasShadow: false,
-    type: "panel",
-    show: false,
+    show: true,
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
@@ -39,15 +35,19 @@ function createMainWindow(): BrowserWindow {
     },
   });
 
-  win.once("ready-to-show", () => {
-    win.show();
-  });
-
   win.on("close", (e) => {
     if (!isQuitting) {
       e.preventDefault();
       win.hide();
     }
+  });
+
+  win.on("enter-full-screen", () => {
+    win.webContents.send(EVENTS.WINDOW_STATE_CHANGED, { maximized: true });
+  });
+
+  win.on("leave-full-screen", () => {
+    win.webContents.send(EVENTS.WINDOW_STATE_CHANGED, { maximized: false });
   });
 
   return win;
@@ -63,18 +63,13 @@ function createMiniWindow(): BrowserWindow {
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
-    type: "panel",
-    show: false,
+    show: true,
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
     },
-  });
-
-  win.once("ready-to-show", () => {
-    win.show();
   });
 
   return win;
@@ -84,7 +79,7 @@ function loadContent(win: BrowserWindow) {
   if (isDev) {
     win.loadURL("http://localhost:1420");
   } else {
-    const distPath = join(app.getAppPath(), "dist", "index.html");
+    const distPath = join(__dirname, "renderer", "index.html");
     win.loadFile(distPath);
   }
 }
@@ -188,6 +183,10 @@ app.on("ready", () => {
   mainWindow = createMainWindow();
   loadContent(mainWindow);
 
+  if (isDev) {
+    mainWindow.webContents.openDevTools({ mode: "detach" });
+  }
+
   globalShortcut.register("Alt+Space", () => {
     focusMainPanel();
     mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
@@ -201,13 +200,15 @@ app.on("ready", () => {
     app.dock?.hide();
   }
 
+  const csp = isDev
+    ? "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; connect-src 'self' ipc: ws: http://localhost:* https://*.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai https://api.github.com https://github.com https://objects.githubusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'"
+    : "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; connect-src 'self' ipc: http://localhost:* https://*.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai https://api.github.com https://github.com https://objects.githubusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
+
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
-        "Content-Security-Policy": [
-          "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; connect-src 'self' ipc: http://localhost:* https://*.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai https://api.github.com https://github.com https://objects.githubusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'",
-        ],
+        "Content-Security-Policy": [csp],
       },
     });
   });
