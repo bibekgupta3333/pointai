@@ -30,8 +30,10 @@ export function SuggestionPopup() {
   const [pid, setPid] = useState(0);
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [doneChip, setDoneChip] = useState<string | null>(null);
+  const [customPrompt, setCustomPrompt] = useState("");
   const hideTimer = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const api = window.electronAPI!;
 
   const resizeWindow = useCallback(() => {
@@ -102,7 +104,25 @@ export function SuggestionPopup() {
     if (suggestions.length > 0 || selectedText) {
       requestAnimationFrame(resizeWindow);
     }
-  }, [suggestions, selectedText, resizeWindow]);
+  }, [suggestions, selectedText, resizeWindow, customPrompt]);
+
+  const executePrompt = useCallback(async (prompt: string) => {
+    console.log("[pointer] SuggestionPopup: custom prompt -> " + prompt);
+    setActiveChip("__custom__");
+    try {
+      await api.executeSuggestion({
+        pid,
+        promptTemplate: prompt + "\n\n{text}",
+        selectedText,
+        isEditAction: false,
+      });
+      setDoneChip("__custom__");
+      setTimeout(() => { api.hideWindow().catch(() => {}); }, 400);
+    } catch (e) {
+      console.error("[pointer] SuggestionPopup: custom prompt failed", e);
+      api.hideWindow().catch(() => {});
+    }
+  }, [pid, selectedText, api]);
 
   const handleAction = useCallback(async (chip: SuggestionData) => {
     console.log("[pointer] SuggestionPopup: chip click -> category=" + chip.category + ", isEdit=" + chip.isEditAction);
@@ -116,9 +136,7 @@ export function SuggestionPopup() {
       });
       console.log("[pointer] SuggestionPopup: execute_suggestion succeeded for " + chip.category);
       setDoneChip(chip.category);
-      setTimeout(() => {
-        api.hideWindow().catch(() => {});
-      }, 400);
+      setTimeout(() => { api.hideWindow().catch(() => {}); }, 400);
     } catch (e) {
       console.error("[pointer] SuggestionPopup: execute_suggestion failed", e);
       api.hideWindow().catch(() => {});
@@ -126,17 +144,19 @@ export function SuggestionPopup() {
   }, [pid, selectedText, api]);
 
   const handleAskPointer = useCallback(async () => {
-    console.log("[pointer] SuggestionPopup: ask pointer clicked");
-    try {
-      await api.executeSuggestion({
-        pid,
-        promptTemplate: "",
-        selectedText,
-        isEditAction: false,
-      });
-    } catch (e) { console.error("[pointer] SuggestionPopup: execute_suggestion failed", e); }
-    api.hideWindow().catch(() => {});
-  }, [pid, selectedText, api]);
+    if (customPrompt.trim()) {
+      await executePrompt(customPrompt.trim());
+    } else {
+      await executePrompt("Answer this:");
+    }
+  }, [customPrompt, executePrompt]);
+
+  const handleKey = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleAskPointer();
+    }
+  }, [handleAskPointer]);
 
   useEffect(() => {
     if (suggestions.length > 0) {
@@ -158,6 +178,13 @@ export function SuggestionPopup() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [api]);
+
+  // Auto-focus the input when suggestions arrive
+  useEffect(() => {
+    if (suggestions.length > 0 && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [suggestions]);
 
   const hasContent = suggestions.length > 0 || selectedText.length > 0;
 
@@ -182,16 +209,34 @@ export function SuggestionPopup() {
             ))}
           </div>
 
-          {selectedText && (
+          {selectedText ? (
             <div className="selection-popup__footer">
-              <button className="selection-popup__ask-btn" onClick={handleAskPointer} type="button">
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-                  <path d="M8 1C4.14 1 1 4.14 1 8s3.14 7 7 7 7-3.14 7-7-3.14-7-7-7zm0 12c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm1-7H7v4h2V6zm0-2H7v2h2V4z" fill="currentColor" />
-                </svg>
-                Ask Pointer...
-              </button>
+              <div className="selection-popup__custom">
+                <input
+                  ref={inputRef}
+                  className="selection-popup__input"
+                  type="text"
+                  value={customPrompt}
+                  onChange={(e) => setCustomPrompt(e.target.value)}
+                  onKeyDown={handleKey}
+                  placeholder="Ask anything about this..."
+                  aria-label="Custom prompt"
+                />
+                <button
+                  className="selection-popup__send-btn"
+                  onClick={handleAskPointer}
+                  disabled={!customPrompt.trim() && !selectedText}
+                  type="button"
+                  aria-label="Send"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <line x1="22" y1="2" x2="11" y2="13" />
+                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                  </svg>
+                </button>
+              </div>
             </div>
-          )}
+          ) : null}
         </>
       )}
     </div>

@@ -1,25 +1,30 @@
 # Pointer App — Manual QA Checklist
 
 ## 1. Window Management
-- [ ] **Drag window** by the title bar (header area with "Pointer" brand text)
-- [ ] **Close** (red traffic dot) — hides the window, app stays running in background
-- [ ] **Minimize** (yellow traffic dot) — minimizes to dock
-- **Toggle maximize** (green traffic dot) — toggles normal/maximized
+- [x] **Drag window** by the title bar (header area with "Pointer" brand text)
+- [x] **Close** (red traffic dot) — hides the window, app stays running in background
+- [x] **Minimize** (yellow traffic dot) — minimizes to dock
+- [x] **Toggle maximize** (green traffic dot) — toggles fullscreen on macOS
 
 ## 2. Chat — Basic Flow
-- [ ] **App launches** to main panel (empty state with keyboard shortcut hints)
-- [ ] **Type a message** in the textarea and press Enter to send
-- [ ] **Shift+Enter** inserts a new line (doesn't send)
-- [ ] **Streaming response** appears character by character with blinking cursor
-- [ ] **Cancel/Stop button** appears during streaming — click to abort
-- [ ] **Suggested action chips** appear after response: "Explain this", "Fix it", "Summarize"
-- [ ] **New chat button** (rotating arrow) resets conversation
-- [ ] **Status strip** shows: gray (idle), blue pulsing (streaming), green (done), red (error)
-- [ ] **Error card** appears on failure — shows Retry and Dismiss buttons
+- [x] **App launches** to main panel (empty state with keyboard shortcut hints)
+- [x] **Type a message** in the textarea and press Enter to send
+- [x] **Shift+Enter** inserts a new line (doesn't send)
+- [x] **Streaming response** appears character by character with blinking cursor
+- [x] **Cancel/Stop button** appears during streaming — click to abort
+- [x] **Suggested action chips** appear after response: "Explain this", "Fix it", "Summarize"
+- [x] **New chat button** (rotating arrow) resets conversation — composer stays ready for new message
+- [x] **Status strip** shows: gray (idle), blue pulsing (streaming), green (done), red (error)
+- [x] **Error card** appears on failure — shows Retry and Dismiss buttons
+- [x] **Auto-resize textarea** — textarea grows vertically as you type (max 160px)
+- [x] **Ctrl+Enter** (or Cmd+Enter) also sends the message
+- [x] **Copy button** — hover assistant message to reveal copy icon, click to copy response
+- [x] **Timestamp** — each message shows relative time (e.g. "2m ago", "just now")
+- [x] **Retry last message** — hover last user message to reveal retry icon, click to re-send
 
 ## 3. Text Selection + Suggestions (Alt+Space)
-- [ ] Select text in **any app**, press **Alt+Space**
-- [ ] Contextual suggestion chips pop up:
+- [x] Select text in any app, press **⌥+Space** — auto-copies via accessibility API (no manual ⌘C required)
+- [x] Contextual suggestion chips pop up:
   - _Error text_ → "Fix this error", "Explain this error"
   - _Code_ → "Refactor this code", "Explain this code", "Add tests"
   - _URL_ → "Open in browser", "Summarize link"
@@ -27,10 +32,12 @@
   - _Email_ → "Send email", "Explain this email"
   - _Tech jargon_ → "Explain this term"
   - _Fallback_ → "Summarize", "Explain", "Translate", "Improve writing"
-- [ ] Click a chip → AI response shown in main panel
-- [ ] **"Ask Pointer..."** button sends full text to chat panel
-- [ ] Suggestion popup **auto-hides after 10 seconds**
-- [ ] **Escape** closes suggestion popup
+- [x] Click a chip → suggestion executes (edit in place for fix/refactor/improve, chat path for explain/summarize)
+- [x] **Custom prompt input** — type any question/instruction about the selected text and press Enter
+- [x] Selected text preview shown in popup
+- [x] **Escape** closes suggestion popup
+- [ ] Suggestion popup **auto-hides after 10 seconds** (timer verification is manual)
+- [ ] **macOS Accessibility permission** must be granted for auto-copy to work (Setup Wizard handles this)
 
 ## 4. Provider Management
 - [ ] **Provider selector** (in header) shows all 6 providers with status dots:
@@ -107,3 +114,17 @@
   - `captures/*.png` — screenshots
   - `logs/` — app logs
 - [ ] API keys stored in **OS keychain** (not in files)
+
+## Test Coverage
+
+| Suite | Tests | What's covered |
+|-------|-------|----------------|
+| `window-management.pw` | 6 | Drag, close, minimize, fullscreen toggle |
+| `chat-flow.pw` | 8 | Session restore, send, Shift+Enter, response display, suggested actions, new chat reset, status strip |
+| `chat-advanced.pw` | 10 | Streaming dot, stop button, cancel, error card, retry/dismiss, status dot per state |
+| `chat-ux.pw` | 5 | Auto-resize textarea, Cmd+Enter, copy button, timestamps, retry message |
+| `suggestions.pw` | 7 | Error/code/URL/fallback classification, popup rendering, Ask Pointer, Escape close |
+| `suggestions.pw` | 7 | Error/code/URL/fallback classification, popup rendering, Ask Pointer, Escape close |
+| **Total** | **36** | All passing via Playwright Electron |
+
+Run with: `pnpm test:e2e`

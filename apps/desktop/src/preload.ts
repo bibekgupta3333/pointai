@@ -108,7 +108,7 @@ const electronAPI = {
     ipcRenderer.invoke("accessibility:stop-monitoring"),
 
   // ── Suggestion ──
-  handleTextSelection: () => ipcRenderer.invoke("suggestion:handle-selection"),
+  handleTextSelection: (data?: any) => ipcRenderer.invoke("suggestion:handle-selection", data),
   triggerSelectionViaClipboard: () =>
     ipcRenderer.invoke("suggestion:trigger-clipboard"),
   getSuggestionData: () => ipcRenderer.invoke("suggestion:get-data"),

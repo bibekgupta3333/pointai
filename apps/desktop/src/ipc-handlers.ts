@@ -429,7 +429,16 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   // ── System ──
   ipcMain.handle("system:open-settings", async (_e, { pane }: { pane: string }) => {
     if (process.platform === "darwin") {
-      shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+      const panes: Record<string, string> = {
+        accessibility: "Privacy_Accessibility",
+        "input-monitoring": "Privacy_InputMonitoring",
+        security: "",
+      };
+      const subpane = panes[pane] || "";
+      const url = subpane
+        ? `x-apple.systempreferences:com.apple.preference.security?${subpane}`
+        : "x-apple.systempreferences:com.apple.preference.security";
+      shell.openExternal(url);
     } else {
       shell.openExternal("https://support.apple.com/guide/mac-help/");
     }
@@ -563,7 +572,8 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   // ── Suggestion ──
   const suggestionState = getSuggestionState();
 
-  ipcMain.handle("suggestion:handle-selection", async (_e, { pid, selectedText, appName, selectionBounds }: any) => {
+  ipcMain.handle("suggestion:handle-selection", async (_e, data: any) => {
+    const { pid, selectedText, appName, selectionBounds } = data || {};
     const screenSize = { width: 1920, height: 1080 };
     try {
       const s = screen.getPrimaryDisplay().workAreaSize;
@@ -571,7 +581,7 @@ export function setupIpcHandlers(winCtl: WindowControls) {
       screenSize.height = s.height;
     } catch { /* fallback */ }
     return suggestionState.handleTextSelection(
-      { pid, selectedText, appName, selectionBounds },
+      { pid, selectedText: selectedText || "", appName: appName || "", selectionBounds: selectionBounds || { x: 0, y: 0, width: 0, height: 0 } },
       screenSize,
     );
   });
@@ -581,7 +591,14 @@ export function setupIpcHandlers(winCtl: WindowControls) {
   });
 
   ipcMain.handle("suggestion:get-data", async () => {
-    return suggestionState.getSuggestionData();
+    const data = suggestionState.getSuggestionData();
+    if (!data) return null;
+    return {
+      suggestions: data.response.suggestions,
+      selected_text: data.response.selectedText,
+      popupX: data.response.popupX,
+      popupY: data.response.popupY,
+    };
   });
 
   ipcMain.handle("suggestion:execute", async (_e, args: { pid: number; promptTemplate: string; selectedText: string; isEditAction: boolean }) => {

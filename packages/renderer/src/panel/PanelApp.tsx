@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useState } from "react";
 import type { ContextInfo, Message } from "@pointer/shared";
 import { usePointerEvents } from "./usePointerEvents";
 import { INITIAL_STATE, reducer } from "./state";
@@ -15,7 +15,8 @@ import {
 } from "./components";
 import { FloatingBot } from "./components/FloatingBot";
 import { SetupWizard } from "./components/SetupWizard";
-import { SuggestionPopup } from "./components/SuggestionPopup";
+import { SuggestionOverlay } from "./components/SuggestionOverlay";
+import { AccessibilityDialog } from "./components/AccessibilityDialog";
 import { EditToast } from "./components/EditToast";
 
 function useAppState() {
@@ -184,6 +185,35 @@ export function PanelApp() {
     return cleanup;
   }, []);
 
+  // Suggestion overlay state — Spotlight-style popup within the main panel
+  const [suggestionOverlay, setSuggestionOverlay] = useState<{
+    suggestions: any[];
+    selectedText: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && detail.suggestions && detail.suggestions.length > 0) {
+        console.log("[pointer] PanelApp: showing suggestion overlay with " + detail.suggestions.length + " chips");
+        setSuggestionOverlay({ suggestions: detail.suggestions, selectedText: detail.selectedText || "" });
+      }
+    };
+    window.addEventListener("pointer:show-suggestions", handler);
+    return () => window.removeEventListener("pointer:show-suggestions", handler);
+  }, []);
+
+  const [showAccessibilityDialog, setShowAccessibilityDialog] = useState(false);
+
+  useEffect(() => {
+    const handler = () => {
+      console.log("[pointer] PanelApp: showing accessibility dialog");
+      setShowAccessibilityDialog(true);
+    };
+    window.addEventListener("pointer:request-accessibility", handler);
+    return () => window.removeEventListener("pointer:request-accessibility", handler);
+  }, []);
+
   // All callbacks must be defined before early returns (rules-of-hooks)
   const handleSend = useCallback(
     async (text: string) => {
@@ -210,15 +240,32 @@ export function PanelApp() {
   const handleReset = useCallback(() => {
     console.log("[pointer] PanelApp: reset");
     dispatch({ type: "RESET" });
+    window.electronAPI!.startSession({
+      mode: "text",
+      activeApp: "Finder",
+      cursorX: 0,
+      cursorY: 0,
+      selectedText: "",
+      regionPath: null,
+      source: "clipboard",
+      capturedAt: Math.floor(Date.now() / 1000),
+    }, undefined).then((summary: any) => {
+      console.log("[pointer] PanelApp: new session started after reset, id=" + summary.id);
+      dispatch({ type: "SET_SESSION", sessionId: summary.id, provider: summary.provider });
+      dispatch({ type: "SET_STATUS", status: "idle", statusText: "Ready" });
+    }).catch((e: any) => console.error("[pointer] PanelApp: startSession after reset failed", e));
   }, [dispatch]);
 
   const handleSuggestedAction = useCallback((label: string) => handleSend(label), [handleSend]);
 
-  // Mode-specific renders (hooks are all before this point)
-  if (windowMode === "suggestion") {
-    return <SuggestionPopup />;
-  }
+  const handleRetry = useCallback(() => {
+    const lastUserMsg = [...state.messages].reverse().find((m) => m.role === "user");
+    if (lastUserMsg) {
+      handleSend(lastUserMsg.content);
+    }
+  }, [state.messages, handleSend]);
 
+  // Mode-specific renders (hooks are all before this point)
   if (windowMode === "bot") {
     return <FloatingBot />;
   }
@@ -248,7 +295,7 @@ export function PanelApp() {
       data-maximized={maximized || undefined}
       aria-live="polite"
     >
-      <Header provider={state.provider} status={state.status} onReset={mode === "structured" ? handleReset : undefined} />
+      <Header provider={state.provider} status={state.status} onReset={hasContent ? handleReset : undefined} />
 
       {mode === "empty" ? <EmptyState /> : null}
 
@@ -258,7 +305,7 @@ export function PanelApp() {
 
           <StatusStrip status={state.status} statusText={state.statusText} />
 
-          <MessageList messages={state.messages} status={state.status} />
+          <MessageList messages={state.messages} status={state.status} onRetry={handleRetry} />
 
           {state.status === "done" && state.messages.length > 0 ? (
             <SuggestedActions
@@ -269,21 +316,35 @@ export function PanelApp() {
           {error && state.status === "error" ? (
             <ErrorCard error={error} onRetry={handleReset} onDismiss={() => dispatch({ type: "CLEAR_ERROR" })} />
           ) : null}
-
-          <Composer
-            onSend={handleSend}
-            onCancel={handleCancel}
-            disabled={!canSend}
-            streaming={state.status === "streaming"}
-            placeholder={state.context?.regionPath
-              ? "Ask about this screenshot..."
-              : state.context?.selectedText
-                ? "Ask about this selection..."
-                : "Ask Pointer..."}
-          />
-
-          <Footer />
         </div>
+      ) : null}
+
+      <div className="chat-composer-wrapper">
+        <Composer
+          onSend={handleSend}
+          onCancel={handleCancel}
+          disabled={!canSend}
+          streaming={state.status === "streaming"}
+          placeholder={state.context?.regionPath
+            ? "Ask about this screenshot..."
+            : state.context?.selectedText
+              ? "Ask about this selection..."
+              : "Ask Pointer..."}
+        />
+
+        <Footer />
+      </div>
+
+      {suggestionOverlay ? (
+        <SuggestionOverlay
+          suggestions={suggestionOverlay.suggestions}
+          selectedText={suggestionOverlay.selectedText}
+          onClose={() => setSuggestionOverlay(null)}
+        />
+      ) : null}
+
+      {showAccessibilityDialog ? (
+        <AccessibilityDialog onClose={() => setShowAccessibilityDialog(false)} />
       ) : null}
     </main>
   );

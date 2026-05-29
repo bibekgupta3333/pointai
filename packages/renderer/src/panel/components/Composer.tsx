@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, type KeyboardEvent } from "react";
+import { useState, useRef, useCallback, useEffect, type KeyboardEvent } from "react";
 
 interface ComposerProps {
   onSend: (text: string) => void;
@@ -17,18 +17,33 @@ export function Composer({ onSend, onCancel, disabled, streaming, placeholder }:
     if (!trimmed || disabled) return;
     onSend(trimmed);
     setText("");
+    if (textRef.current) {
+      textRef.current.style.height = "auto";
+    }
     textRef.current?.focus();
   }, [text, disabled, onSend]);
 
   const handleKey = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        send();
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         send();
       }
     },
     [send],
   );
+
+  // Auto-resize textarea as content grows
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [text]);
 
   if (streaming) {
     return (

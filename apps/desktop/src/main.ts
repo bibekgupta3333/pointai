@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, screen, session } from "electron";
 import { join } from "path";
+import { execSync } from "child_process";
 import { autoUpdater } from "electron-updater";
 import { setupIpcHandlers } from "./ipc-handlers.js";
 import { EVENTS } from "@pointer/shared";
@@ -188,9 +189,32 @@ app.on("ready", () => {
   }
 
   globalShortcut.register("Alt+Space", () => {
+    const isTrusted = checkAccessibilityTrusted();
+    if (!isTrusted) {
+      focusMainPanel();
+      mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
+      return;
+    }
+    // Accessibility trusted: auto-copy selected text from frontmost app
+    try {
+      execSync(`osascript -e 'tell application "System Events" to keystroke "c" using command down' && sleep 0.1`, { timeout: 3000 });
+    } catch { /* no selection or permission issue */ }
     focusMainPanel();
     mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
   });
+
+function checkAccessibilityTrusted(): boolean {
+  if (process.platform !== "darwin") return true;
+  try {
+    const out = execSync(
+      `osascript -e 'tell application "System Events" to get UI elements enabled'`,
+      { timeout: 500, stdio: "pipe", encoding: "utf8" }
+    );
+    return out.trim() === "true";
+  } catch {
+    return false;
+  }
+}
 
   if (!isDev) {
     autoUpdater.checkForUpdatesAndNotify();

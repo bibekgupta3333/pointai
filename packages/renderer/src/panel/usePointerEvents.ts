@@ -68,16 +68,52 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
     );
 
     fns.push(
-      api.on("pointer://selection-detected", () => {
-        console.log("[pointer] event: selection-detected -> calling handleTextSelection");
-        api.handleTextSelection().catch((e) => console.error("[pointer] event: handleTextSelection failed", e));
+      api.on("pointer://selection-detected", (...args: any[]) => {
+        const event = args[0];
+        if (event && event.type === "selection-changed" && event.text) {
+          console.log("[pointer] event: selection-detected -> text=" + event.text.substring(0, 80));
+          api.handleTextSelection({
+            pid: event.pid || 0,
+            selectedText: event.text,
+            appName: event.appName || "",
+            selectionBounds: event.bounds || { x: 0, y: 0, width: 0, height: 0 },
+          }).catch((e: any) => console.error("[pointer] event: handleTextSelection failed", e));
+        } else {
+          api.handleTextSelection().catch((e: any) => console.error("[pointer] event: handleTextSelection failed", e));
+        }
       }),
     );
 
     fns.push(
-      api.on("pointer://hotkey-triggered", () => {
+      api.on("pointer://hotkey-triggered", async () => {
+        console.log("[pointer] event: hotkey-triggered -> checking access");
+        try {
+          const trusted = await api.checkAccessibilityTrusted();
+          if (!trusted) {
+            console.log("[pointer] event: accessibility not trusted, showing prompt");
+            window.dispatchEvent(new CustomEvent("pointer:request-accessibility"));
+            return;
+          }
+        } catch { /* fall through to clipboard flow */ }
+
         console.log("[pointer] event: hotkey-triggered -> calling triggerSelectionViaClipboard");
-        api.triggerSelectionViaClipboard().catch((e) => console.error("[pointer] event: triggerSelectionViaClipboard failed", e));
+        try {
+          const result = await api.triggerSelectionViaClipboard();
+          if (result && result.suggestions && result.suggestions.length > 0) {
+            console.log("[pointer] event: got " + result.suggestions.length + " suggestions");
+            // Dispatch to PanelApp via custom DOM event — no page navigation
+            window.dispatchEvent(new CustomEvent("pointer:show-suggestions", {
+              detail: {
+                suggestions: result.suggestions,
+                selectedText: result.selected_text || result.selectedText || "",
+                popupX: result.popupX || 0,
+                popupY: result.popupY || 0,
+              },
+            }));
+          }
+        } catch (e) {
+          console.error("[pointer] event: triggerSelectionViaClipboard failed", e);
+        }
       }),
     );
 

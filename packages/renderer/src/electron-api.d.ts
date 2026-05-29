@@ -93,8 +93,8 @@ export interface ElectronAPI {
   stopAccessibilityMonitoring(): Promise<void>;
 
   // Suggestion
-  handleTextSelection(): Promise<void>;
-  triggerSelectionViaClipboard(): Promise<void>;
+  handleTextSelection(): Promise<any>;
+  triggerSelectionViaClipboard(): Promise<any>;
   getSuggestionData(): Promise<any>;
   executeSuggestion(args: { pid: number; promptTemplate: string; selectedText: string; isEditAction: boolean }): Promise<void>;
 

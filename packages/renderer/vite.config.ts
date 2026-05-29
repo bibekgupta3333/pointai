@@ -15,5 +15,6 @@ export default defineConfig({
   },
   build: {
     outDir: "../../apps/desktop/dist/renderer",
+    emptyOutDir: true,
   },
 });
