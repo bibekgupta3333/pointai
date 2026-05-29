@@ -1,0 +1,23 @@
+{
+  "name": "@pointer/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src/",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@pointer/shared": "workspace:*",
+    "@types/electron-store": "^3.2.2",
+    "clipboardy": "^5.3.1",
+    "electron-store": "^11.0.2",
+    "keytar": "^7.9.0",
+    "robotjs": "^0.7.1"
+  }
+}

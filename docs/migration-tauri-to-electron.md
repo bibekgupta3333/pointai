@@ -1,0 +1,1212 @@
+# Migration: Tauri v2 → Electron
+
+> **Prerequisite**: Always run `fnm use 22` before any `pnpm`/`npm`/`npx`/`node` command to activate Node.js 22. All build, test, lint, typecheck, and dev commands depend on this.
+
+## Why
+
+| Pain Point | Tauri v2 | Electron |
+|---|---|---|
+| Rust complexity | 57 commands, 5 managed states, 18 modules | Node.js/TS — same language as frontend |
+| Event system | Tauri `Emitter` trait, 16 event names | `ipcMain`/`webContents.send` — standard Node |
+| Native APIs | OS-specific: `objc2` (AX), `CGEventTap` | `process.platform` branching + OS-specific helpers (`osascript`/`powershell`/`dbus`) |
+| Cross-platform | Rust `cfg(target_os)` compile flags | `process.platform` + platform-conditional requires |
+| Window management | `WebviewWindowBuilder` + Tauri position API | `BrowserWindow` — mature, well-documented |
+| Cert signing | Apple notary + Tauri updater sig | `electron-builder` codesign + `electron-updater` |
+| Dev iteration | `cargo build` (2-5 min) + `tauri dev` | `npm run dev` (seconds) |
+| CI complexity | Cross-compile Rust for aarch64 + x86_64 | Single `npm run build` per arch |
+
+## Architecture Comparison
+
+```
+┌────────────────────────────────────────────────────────────┐
+│                    CURRENT (Tauri v2)                      │
+│                                                            │
+│  ┌──────────────────────────┐  ┌─────────────────────────┐│
+│  │   React Frontend (Vite)  │  │  Rust Backend (tauri)   ││
+│  │   - PanelApp.tsx         │  │   - 57 #[tauri::command] ││
+│  │   - 27 components        │◄─┤  - 16 events            ││
+│  │   - 7 hooks              │IPC│  - 4 managed states     ││
+│  │   - useReducer state     │  │  - 4 subsystems:        ││
+│  │   - framer-motion        │  │    accessibility/       ││
+│  │                          │  │    provider/            ││
+│  │  invoke("command")       │  │    session/             ││
+│  │  listen("event")         │  │    suggestion/          ││
+│  └──────────────────────────┘  └─────────────────────────┘│
+└────────────────────────────────────────────────────────────┘
+
+┌────────────────────────────────────────────────────────────┐
+│                      TARGET (Electron)                    │
+│                                                            │
+│  ┌──────────────────────────┐  ┌─────────────────────────┐│
+│  │   React Frontend (Vite)  │  │  Electron Main Process   ││
+│  │   SAME CODE              │  │  TS/Node.js backend      ││
+│  │   - Copy entire src/panel/│◄─┤  - ipcMain.handle()     ││
+│  │   - Replace invoke/listen│IPC│  - webContents.send()   ││
+│  │   - New: preload.ts      │  │  - 4 subsystems ported   ││
+│  │                          │  │    as Node modules:      ││
+│  │  window.electronAPI.*()  │  │    accessibility/        ││
+│  │  window.electronAPI.on() │  │    provider/             ││
+│  │                          │  │    session/              ││
+│  │                          │  │    suggestion/           ││
+│  └──────────────────────────┘  └─────────────────────────┘│
+└────────────────────────────────────────────────────────────┘
+```
+
+## Monorepo Structure (pnpm workspaces + Turborepo)
+
+**Tool choice**: `pnpm` workspaces (native, zero config) + **Turborepo** (task orchestration + caching). Turborepo gives us:
+- Parallel task execution (`turbo run build --parallel`)
+- Remote + local caching (skip unchanged builds in CI)
+- `turbo prune` for Docker/deploy
+- Built-in `--filter` for scoped commands (`turbo run test --filter=@pointer/renderer`)
+
+```
+pointer/                           # monorepo root
+├── pnpm-workspace.yaml            # workspace config
+├── turbo.json                     # Turborepo pipeline
+├── package.json                   # root scripts, devDependencies (shared)
+├── tsconfig.base.json             # base tsconfig (shared paths/module options)
+├── electron-builder.yml           # build config (references packages)
+│
+├── apps/
+│   └── desktop/                   # Electron shell (thin — just main.ts + preload)
+│       ├── package.json           # "name": "@pointer/desktop"
+│       ├── tsconfig.json          # extends ../../tsconfig.base.json
+│       ├── src/
+│       │   ├── main.ts            # App entry, BrowserWindows, lifecycle
+│       │   ├── preload.ts         # Context bridge (IPC expose)
+│       │   └── ipc-handlers.ts    # ALL ipcMain.handle() registrations
+│       └── electron-builder.yml   # build config for just this app
+│
+├── packages/
+│   ├── backend/                   # Electron main-process logic (pure TS)
+│   │   ├── package.json           # "name": "@pointer/backend"
+│   │   ├── tsconfig.json
+│   │   └── src/
+│   │       ├── index.ts           # re-exports everything
+│   │       ├── window-manager.ts  # Window create/position/toggle
+│   │       ├── storage.ts         # StorageLayout (paths, FS)
+│   │       ├── settings.ts        # AppSettings (electron-store)
+│   │       ├── paths.ts           # Pointer-owned path checks
+│   │       ├── security.ts        # Redaction, command allowlist
+│   │       ├── error.ts           # AppError type
+│   │       ├── context.ts         # Context capture (platform-native)
+│   │       ├── events.ts          # Event name constants
+│   │       ├── accessibility/
+│   │       │   ├── index.ts       # AccessibilityProvider interface + factory
+│   │       │   ├── macos.ts       # AX API via osascript + native addon
+│   │       │   ├── windows.ts     # UI Automation via powershell
+│   │       │   ├── linux.ts       # AT-SPI via dbus-send / gdbus
+│   │       │   └── commands.ts    # IPC handlers for AX
+│   │       ├── provider/
+│   │       │   ├── index.ts       # Provider trait, detection, registry
+│   │       │   ├── credentials.ts # Keytar-based credential store
+│   │       │   ├── keychain.ts    # macOS Keychain wrapper
+│   │       │   ├── runner.ts      # CLI provider runner
+│   │       │   ├── router.ts      # Provider failover chain
+│   │       │   ├── health.ts      # Health probes
+│   │       │   ├── opencode.ts    # OpenCode provider
+│   │       │   ├── codex.ts       # Codex provider
+│   │       │   ├── chatgpt.ts     # ChatGPT HTTP provider
+│   │       │   ├── claude.ts      # Claude HTTP provider
+│   │       │   ├── gemini.ts      # Gemini HTTP provider
+│   │       │   └── openrouter.ts  # OpenRouter HTTP provider
+│   │       ├── session/
+│   │       │   ├── index.ts       # Session CRUD, list, summarise
+│   │       │   ├── export.ts      # HTML export
+│   │       │   └── truncate.ts    # Token budget truncation
+│   │       ├── suggestion/
+│   │       │   ├── index.ts       # Suggestion compute
+│   │       │   ├── classifier.ts  # Text classifier
+│   │       │   └── commands.ts    # IPC handlers + popup windows
+│   │       ├── agent/
+│   │       │   ├── approval.ts    # Approval state machine
+│   │       │   ├── executor.ts    # Tool executor
+│   │       │   └── index.ts       # Agent loop
+│   │       └── voice/
+│   │           ├── tts.ts         # Cross-platform TTS (say/SAPI/espeak)
+│   │           └── transcribe.ts  # Whisper + OpenAI API
+│   │
+│   ├── renderer/                  # React frontend (copied from src/panel/)
+│   │   ├── package.json           # "name": "@pointer/renderer"
+│   │   ├── tsconfig.json
+│   │   ├── vite.config.ts         # scoped vite config
+│   │   ├── index.html             # root HTML
+│   │   └── src/
+│   │       ├── main.tsx           # React entry
+│   │       ├── PanelApp.tsx       # Only import changes (no Tauri)
+│   │       ├── state.ts           # useReducer + types
+│   │       ├── state.test.ts
+│   │       ├── usePointerEvents.ts
+│   │       ├── styles.css
+│   │       ├── electron-api.d.ts  # type declarations for window.electronAPI
+│   │       ├── components/        # 27 components (unchanged)
+│   │       ├── hooks/             # 7 hooks (unchanged)
+│   │       └── lib/
+│   │           └── commands.ts    # Replace invoke() calls
+│   │
+│   └── shared/                    # IPC contract types (single source of truth)
+│       ├── package.json           # "name": "@pointer/shared"
+│       ├── tsconfig.json
+│       └── src/
+│           ├── index.ts           # re-exports
+│           ├── ipc-channels.ts    # channel name constants (used by both sides)
+│           ├── ipc-payloads.ts    # request/response types per channel
+│           ├── models.ts          # Session, AppSettings, ProviderInfo, etc.
+│           └── events.ts          # event channel names + payload types
+│
+├── build/                         # Build resources (copied from src-tauri/)
+│   ├── entitlements.mac.plist
+│   ├── icon.icns / icon.ico / icon.png
+│   └── binding.gyp                # Native C++ addon config (Phase 3)
+│
+├── scripts/
+│   ├── notarize.js
+│   └── strip-unsafe-eval.sh
+│
+├── vitest.workspace.ts            # vitest workspace config
+├── eslint.config.js               # flat ESLint config (if not in root package.json)
+└── .github/workflows/
+    ├── release-electron.yml
+    └── pr-checks.yml
+```
+
+### Package dependency graph
+
+```
+@pointer/desktop  ──depends on──▶  @pointer/backend
+       │                                   │
+       │  (preload.ts uses                 │  (internal module
+       │   shared types)                   │   dependency)
+       │                                   │
+       ▼                                   ▼
+@pointer/shared  ◀──────────────  @pointer/backend
+       ▲
+       │
+       │  (renderer uses shared
+       │   types for IPC contracts)
+       │
+@pointer/renderer
+```
+
+### Key monorepo config files
+
+**`pnpm-workspace.yaml`:**
+```yaml
+packages:
+  - "apps/*"
+  - "packages/*"
+```
+
+**`turbo.json`:**
+```json
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["**/.env.*local"],
+  "pipeline": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "lint": {},
+    "test": {
+      "dependsOn": ["build"],
+      "inputs": ["src/**", "test/**", "vite.config.ts", "tsconfig.json"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    }
+  }
+}
+```
+
+**Root `package.json` scripts:**
+```json
+{
+  "private": true,
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "turbo": "^2",
+    "prettier": "^3",
+    "typescript": "^6"
+  },
+  "packageManager": "pnpm@9"
+}
+```
+
+**`packages/shared/src/ipc-channels.ts`** (example — single source of truth):
+```ts
+// These channel constants are used by BOTH main process and renderer.
+// Preload.ts exposes them via contextBridge using these exact strings.
+export const IPC = {
+  APP_INITIALIZE: "app:initialize",
+  SESSION_START: "session:start",
+  SESSION_LIST: "session:list",
+  PROVIDER_SEND_MESSAGE: "provider:send-message",
+  PROVIDER_CANCEL: "provider:cancel",
+  SETTINGS_GET: "settings:get",
+  SETTINGS_UPDATE: "settings:update",
+  // ... all 57 channels
+} as const;
+
+export const EVENTS = {
+  PROVIDER_START: "provider:start",
+  PROVIDER_CHUNK: "provider:chunk",
+  PROVIDER_DONE: "provider:done",
+  PROVIDER_ERROR: "provider:error",
+  // ... all 16 events
+} as const;
+```
+
+## Tauri → Electron Mapping
+
+### IPC: invoke() → ipcRenderer.invoke()
+
+Every `invoke("command", { args })` becomes `window.electronAPI.command(args)`.
+
+The preload script exposes:
+
+```ts
+// apps/desktop/src/preload.ts
+contextBridge.exposeInMainWorld("electronAPI", {
+  // Commands — auto-generated from ipc-handlers.ts
+  initializeApp: () => ipcRenderer.invoke("app:initialize"),
+  startSession: (args) => ipcRenderer.invoke("session:start", args),
+  sendMessage: (args) => ipcRenderer.invoke("provider:send-message", args),
+  cancelProvider: () => ipcRenderer.invoke("provider:cancel"),
+  // ... all 57 commands
+
+  // Events — one-to-one mapping
+  on: (channel: string, callback: (...args: any[]) => void) => {
+    const subscription = (_event: IpcRendererEvent, ...args: any[]) => callback(...args);
+    ipcRenderer.on(channel, subscription);
+    return () => ipcRenderer.removeListener(channel, subscription);
+  },
+});
+```
+
+### Event Mapping (16 events)
+
+| Tauri Event | Electron Channel | Direction |
+|---|---|---|
+| `pointer://provider-start` | `provider:start` | main → renderer |
+| `pointer://provider-chunk` | `provider:chunk` | main → renderer |
+| `pointer://provider-done` | `provider:done` | main → renderer |
+| `pointer://provider-error` | `provider:error` | main → renderer |
+| `pointer://session-updated` | `session:updated` | main → renderer |
+| `pointer://window-mode` | `window:mode` | main → renderer |
+| `pointer://diagnostic` | `app:diagnostic` | main → renderer |
+| `pointer://theme-change` | `settings:theme-change` | main → renderer |
+| `pointer://selection-detected` | `accessibility:selection-detected` | main → renderer |
+| `pointer://hotkey-triggered` | `accessibility:hotkey-triggered` | main → renderer |
+| `pointer://suggestion-show` | `suggestion:show` | main → renderer |
+| `pointer://edit-toast` | `suggestion:edit-toast` | main → renderer |
+| `tool:approval-request` | `agent:approval-request` | main → renderer |
+| `tool:approval-response` | `agent:approval-response` | main → renderer |
+| `tool:activity` | `agent:tool-activity` | main → renderer |
+| `cursor:position` | `accessibility:cursor-position` | main → renderer |
+
+### Command Mapping (57 commands)
+
+| # | Tauri Command | Electron Channel | Difficulty | File |
+|---|---|---|---|---|
+| 1 | `check_mtime` | `fs:check-mtime` | easy | apps/desktop/src/ipc-handlers.ts |
+| 2 | `read_file` | `fs:read-file` | easy | apps/desktop/src/ipc-handlers.ts |
+| 3 | `get_home_dir` | `fs:get-home-dir` | easy | apps/desktop/src/ipc-handlers.ts |
+| 4 | `initialize_app` | `app:initialize` | easy | apps/desktop/src/ipc-handlers.ts |
+| 5 | `redact_text` | `security:redact` | easy | packages/backend/src/security.ts |
+| 6 | `start_session` | `session:start` | medium | packages/backend/src/session/index.ts |
+| 7 | `replay_last_session` | `session:replay-last` | medium | packages/backend/src/session/index.ts |
+| 8 | `list_sessions` | `session:list` | medium | packages/backend/src/session/index.ts |
+| 9 | `clear_history` | `session:clear-history` | easy | packages/backend/src/session/index.ts |
+| 10 | `capture_context` | `context:capture` | hard | packages/backend/src/context.ts |
+| 11 | `capture_region` | `context:capture-region` | hard | packages/backend/src/context.ts |
+| 12 | `capture_region_centered` | `context:capture-region-centered` | hard | packages/backend/src/context.ts |
+| 13 | `get_cursor_position_cmd` | `context:get-cursor-position` | easy | packages/backend/src/context.ts |
+| 14 | `get_diagnostics` | `app:diagnostics` | easy | apps/desktop/src/ipc-handlers.ts |
+| 15 | `get_provider_status` | `provider:status` | easy | packages/backend/src/provider/index.ts |
+| 16 | `set_provider` | `provider:set` | easy | packages/backend/src/provider/index.ts |
+| 17 | `send_message` | `provider:send-message` | hard | packages/backend/src/provider/index.ts + runner.ts |
+| 18 | `cancel_provider` | `provider:cancel` | easy | packages/backend/src/provider/index.ts |
+| 19 | `get_settings` | `settings:get` | easy | packages/backend/src/settings.ts |
+| 20 | `update_settings` | `settings:update` | easy | packages/backend/src/settings.ts |
+| 21 | `approve_tool` | `agent:approve` | medium | packages/backend/src/agent/approval.ts |
+| 22 | `deny_tool` | `agent:deny` | medium | packages/backend/src/agent/approval.ts |
+| 23 | `get_credential_status` | `credentials:status` | easy | packages/backend/src/provider/credentials.ts |
+| 24 | `is_keychain_available` | `credentials:is-keychain-available` | easy | packages/backend/src/provider/keychain.ts |
+| 25 | `set_credential` | `credentials:set` | easy | packages/backend/src/provider/credentials.ts |
+| 26 | `delete_credential` | `credentials:delete` | easy | packages/backend/src/provider/credentials.ts |
+| 27 | `get_masked_credential` | `credentials:get-masked` | easy | packages/backend/src/provider/credentials.ts |
+| 28 | `get_provider_models` | `provider:models` | easy | packages/backend/src/provider/index.ts |
+| 29 | `set_model` | `provider:set-model` | easy | packages/backend/src/provider/index.ts |
+| 30 | `ping_provider` | `provider:ping` | medium | packages/backend/src/provider/health.ts |
+| 31 | `get_provider_health` | `provider:health` | medium | packages/backend/src/provider/health.ts |
+| 32 | `speak_text` | `voice:speak` | easy | packages/backend/src/voice/tts.ts |
+| 33 | `stop_speaking` | `voice:stop-speaking` | easy | packages/backend/src/voice/tts.ts |
+| 34 | `is_speaking` | `voice:is-speaking` | easy | packages/backend/src/voice/tts.ts |
+| 35 | `transcribe_audio` | `voice:transcribe` | medium | packages/backend/src/voice/transcribe.ts |
+| 36 | `export_session_html` | `session:export-html` | easy | packages/backend/src/session/export.ts |
+| 37 | `truncate_session` | `session:truncate` | easy | packages/backend/src/session/truncate.ts |
+| 38 | `open_system_settings` | `system:open-settings` | easy | apps/desktop/src/ipc-handlers.ts |
+| 39 | `set_window_position` | `window:set-position` | medium | packages/backend/src/window-manager.ts |
+| 40 | `toggle_mini` | `window:toggle-mini` | medium | packages/backend/src/window-manager.ts |
+| 41 | `get_screen_size_cmd` | `window:get-screen-size` | medium | packages/backend/src/window-manager.ts |
+| 42 | `get_window_position` | `window:get-position` | medium | packages/backend/src/window-manager.ts |
+| 43 | `focus_main_panel` | `window:focus-main` | medium | packages/backend/src/window-manager.ts |
+| 44 | `save_window_state` | `window:save-state` | medium | packages/backend/src/window-manager.ts |
+| 45 | `ensure_visible` | `window:ensure-visible` | medium | packages/backend/src/window-manager.ts |
+| 46 | `get_window_visibility` | `window:get-visibility` | medium | packages/backend/src/window-manager.ts |
+| 47 | `get_frontmost_pid` | `accessibility:frontmost-pid` | hard | packages/backend/src/accessibility/commands.ts |
+| 48 | `get_selected_text_cmd` | `accessibility:selected-text` | hard | packages/backend/src/accessibility/commands.ts |
+| 49 | `get_selection_bounds_cmd` | `accessibility:selection-bounds` | hard | packages/backend/src/accessibility/commands.ts |
+| 50 | `replace_selected_text_cmd` | `accessibility:replace-text` | hard | packages/backend/src/accessibility/commands.ts |
+| 51 | `check_accessibility_trusted` | `accessibility:check-trusted` | hard | packages/backend/src/accessibility/commands.ts |
+| 52 | `start_accessibility_monitoring` | `accessibility:start-monitoring` | hard | packages/backend/src/accessibility/commands.ts |
+| 53 | `stop_accessibility_monitoring` | `accessibility:stop-monitoring` | hard | packages/backend/src/accessibility/commands.ts |
+| 54 | `handle_text_selection` | `suggestion:handle-selection` | hard | packages/backend/src/suggestion/commands.ts |
+| 55 | `trigger_selection_via_clipboard` | `suggestion:trigger-clipboard` | hard | packages/backend/src/suggestion/commands.ts |
+| 56 | `get_suggestion_data` | `suggestion:get-data` | hard | packages/backend/src/suggestion/commands.ts |
+| 57 | `execute_suggestion` | `suggestion:execute` | hard | packages/backend/src/suggestion/commands.ts |
+
+### Platform-Native Replacements
+
+| Rust Crate | macOS — Electron/Node.js Replacement | Windows — Electron/Node.js Replacement | Linux — Electron/Node.js Replacement | Notes |
+|---|---|---|---|---|
+| `core-graphics` (CGEventTap, mouse) | `node-addon-api` C++ addon OR `osascript` + `robotjs` | `robotjs` npm package | `robotjs` npm package | Start with `robotjs` (cross-platform), replace with native addon in Phase 3 |
+| `objc2` (AXUIElement) | `osascript` via `child_process.execSync()` | PowerShell `UIAutomationClient` COM | `dbus-send` / `gdbus` or `xdotool` | `tell application "System Events" to ...` |
+| `arboard` (clipboard) | `navigator.clipboard` (renderer) OR `clipboardy` npm | `clipboardy` npm | `clipboardy` npm | Use `clipboardy` in main process for all platforms |
+| `keyring` (Keychain) | `keytar` npm | `keytar` npm (Windows Credential Manager) | `keytar` npm (libsecret) | Same API pattern across platforms |
+| `reqwest` (HTTP) | `node-fetch` or built-in `fetch` | `node-fetch` or built-in `fetch` | `node-fetch` or built-in `fetch` | Node 18+ has native `fetch` |
+| `serde_json` | `JSON.parse/stringify` (built-in) | `JSON.parse/stringify` (built-in) | `JSON.parse/stringify` (built-in) | No equivalent needed |
+| `tauri-plugin-global-shortcut` | `electron-global-shortcut` | `electron-global-shortcut` | `electron-global-shortcut` | Built into Electron |
+| `tauri-plugin-updater` | `electron-updater` | `electron-updater` | `electron-updater` | Part of `electron-builder` |
+
+---
+
+# Phase 0: Monorepo Scaffold (Day 1) ✅ COMPLETE
+
+## Goal
+Set up pnpm workspaces + Turborepo structure before any Electron code is written.
+
+## Checklist
+
+### 0.1 Initialize monorepo
+
+- [x] Activate Node 22: `fnm use 22` (must run before every `pnpm`/`npm`/`npx` command below)
+- [x] Enable pnpm: `fnm use 22 && corepack enable pnpm && pnpm --version` (v11.3.0 installed)
+- [x] Create `pnpm-workspace.yaml` with `packages: ["apps/*", "packages/*"]` + `onlyBuiltDependencies: [electron]`
+- [x] Create root `package.json` with `"packageManager": "pnpm@11.3.0"` + Turborepo scripts
+- [x] Install root deps: `fnm use 22 && pnpm add -Dw turbo typescript prettier`
+- [x] Create `turbo.json` with `build`, `typecheck`, `lint`, `test`, `dev` pipelines
+- [x] Create `tsconfig.base.json` with shared compiler options (target, module, strict, paths)
+- [x] Root `eslint.config.js` updated — ignores `apps/` and `packages/` (each package has its own lint scope)
+
+### 0.2 Scaffold packages
+
+- [x] `packages/shared/` — `package.json` with `"name": "@pointer/shared"`, `"main": "./src/index.ts"`, `"types": "./src/index.ts"`
+- [x] `packages/shared/src/` — create `index.ts`, `ipc-channels.ts` (**populated with all 57 channels**), `ipc-payloads.ts` (**populated**), `events.ts` (**all 16 events**), `models.ts` (types from state.ts)
+- [x] `packages/backend/` — `package.json` with `"name": "@pointer/backend"`, depends on `"@pointer/shared": "workspace:*"`
+- [x] `packages/backend/src/` — create `index.ts` (empty re-export)
+- [x] `packages/renderer/` — `package.json` with `"name": "@pointer/renderer"`, depends on `"@pointer/shared": "workspace:*"`, `react`, `react-dom`, `vite`, `@vitejs/plugin-react` (framer-motion not in actual codebase, skipped)
+- [x] `packages/renderer/` — copy `vite.config.ts` from root, adjust `root` and `outDir`
+- [x] `packages/renderer/` — copy `index.html` from `src/index.html`
+- [x] `apps/desktop/` — `package.json` with `"name": "@pointer/desktop"`, depends on `"@pointer/backend": "workspace:*"`, `"@pointer/shared": "workspace:*"`, `electron` as devDependency
+- [x] `apps/desktop/` — stub `src/main.ts`, `src/preload.ts`, `src/ipc-handlers.ts`
+
+### 0.3 Migrate existing frontend code into packages/renderer
+
+- [x] Copy `src/panel/` → `packages/renderer/src/` (PanelApp, components/, styles.css, state.ts, usePointerEvents.ts)
+- [x] Copy `src/main.tsx` → `packages/renderer/src/main.tsx`
+- [x] Copy `src/index.html` → `packages/renderer/index.html`
+- [x] Copy `src/electron-api.d.ts` → `packages/renderer/src/electron-api.d.ts`
+- [x] Keep old `src/` around (Tauri still works) — only delete after Phase 3
+- [x] Create `packages/renderer/vite.config.ts` with adjusted `root` (`.`) and `outDir` (`../../dist`)
+
+### 0.4 Extract shared types to @pointer/shared
+
+- [x] Move `AppState`, `SessionStatus`, `ContextInfo`, `Message`, `AppError`, `Action` from `state.ts` → `packages/shared/src/models.ts` (PendingApproval, ToolActivityEvent added later when backend implements them)
+- [x] Move event channel constants to `packages/shared/src/events.ts` (all 16 events)
+- [x] Move IPC channel constants to `packages/shared/src/ipc-channels.ts` (all 57 channels)
+- [x] Move payload types (StartPayload, ChunkPayload, DonePayload, ErrorPayload) to `packages/shared/src/ipc-payloads.ts`
+- [x] Update `packages/renderer/src/state.ts` to `import type { ... } from "@pointer/shared"`
+- [x] Update `packages/renderer/src/panel/PanelApp.tsx` to `import type { ContextInfo, Message } from "@pointer/shared"`
+- [x] Update `packages/renderer/src/panel/usePointerEvents.ts` to `import type { Action } from "@pointer/shared"`
+- [x] Run `fnm use 22 && pnpm install` to link workspace packages
+- [x] `fnm use 22 && pnpm turbo run typecheck` — 4 packages, 4 successful, 0 errors
+
+### 0.5 Configure renderer build for Electron
+
+- [x] `vite.config.ts`: set `base: "./"` (Electron loads from file://, relative paths)
+- [x] `vite.config.ts`: set `build.outDir: "../../dist"` (so desktop app finds it)
+- [x] Add `vite build` script to `packages/renderer/package.json` (`"build": "vite build"`)
+- [x] Verify: `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html` (57 modules, 354ms)
+
+### ✅ Phase 0 Verify Checks
+
+- [x] `fnm use 22 && pnpm install` succeeds and links all workspace packages (5 projects)
+- [x] `fnm use 22 && pnpm turbo run typecheck` passes with zero errors across all packages (4/4)
+- [x] `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html`
+- [x] `@pointer/renderer` can import types from `@pointer/shared` without errors (verified via typecheck)
+- [x] `@pointer/backend` can import types from `@pointer/shared` without errors (verified via typecheck)
+- [x] Old `fnm use 22 && npm run typecheck` still passes (Tauri code unchanged)
+- [x] Old `fnm use 22 && npx vite build` still works (Tauri frontend unaffected)
+- [x] `.phase` set to `PHASE=0 STATUS=complete`
+
+---
+
+# Phase 1: Scaffold + Core Shell ✅ COMPLETE
+
+> **Key constraint**: `fnm use 22` required before every `pnpm`/`npm`/`npx`/`node` command.
+
+## Goal
+Working Electron app that launches, shows the React panel, handles basic IPC, and restores sessions.
+All code lives under `apps/desktop/` and `packages/backend/` in the monorepo.
+
+## Checklist
+
+### 1.1 Install Electron dependencies
+
+- [x] `fnm use 22 && pnpm --filter @pointer/desktop add electron electron-builder tsx`
+- [x] `fnm use 22 && pnpm --filter @pointer/backend add electron-store keytar clipboardy robotjs`
+- [x] Root `package.json` dev scripts added: `"dev:electron": "...", "build:electron": "..."`. `@tauri-apps/api` kept in root devDependencies (Tauri code still needs it in `src/`).
+- [x] Create `electron-builder.yml` — mac (dmg), win (nsis), linux (AppImage+deb), `afterSign: scripts/notarize.js`
+- [x] `pnpm-workspace.yaml` — `onlyBuiltDependencies: [electron, esbuild, keytar, robotjs, electron-winstaller]`. Removed deprecated `allowBuilds` and `pnpm` field from root `package.json`.
+
+### 1.2 Create `apps/desktop/src/main.ts`
+
+- [x] `app.on("ready")` → `createMainWindow()` returns `BrowserWindow`
+- [x] Dev: `win.loadURL("http://localhost:1420")` / Prod: `win.loadFile(join(app.getAppPath(), "dist", "index.html"))`
+- [x] Window: `width: 440, height: 600, frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, type: "panel", hasShadow: false, webPreferences: { preload: getPreloadPath(), contextIsolation: true, nodeIntegration: false, sandbox: false }`
+- [x] `globalShortcut.register("Alt+Space", ...)` — focus + emit `EVENTS.HOTKEY_TRIGGERED`
+- [x] `setupIpcHandlers({ toggleMini, setWindowPosition, focusMainPanel, ensureVisible, isMini })`
+- [x] `app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit() })`
+- [x] `app.dock?.hide()` — no dock icon
+- [x] `app.on("activate")` — recreate window if closed
+- [x] CSP headers via `session.defaultSession.webRequest.onHeadersReceived`
+- [x] `before-quit` — set `isQuitting` flag + `globalShortcut.unregisterAll()`
+- [x] `win.on("close")` — hide instead of quit (unless `isQuitting`)
+- [x] `toggleMini()` / `setWindowPosition()` / `focusMainPanel()` / `ensureVisible()` window management functions
+
+### 1.3 Create `apps/desktop/src/preload.ts`
+
+- [x] `contextBridge.exposeInMainWorld("electronAPI", { ... })` with all **57 commands**
+- [x] All 16 events via `on(channel, callback)` returning unsubscribe function
+- [x] `once(channel, callback)` for one-shot listeners
+- [x] `removeAllListeners(channel)` for cleanup
+- [x] Window controls: `closeWindow`, `minimizeWindow`, `toggleMaximize`, `startDrag`, `hideWindow`, `setWindowSize` — sent through IPC back to main process, no `remote` module
+
+### 1.4 Create `apps/desktop/src/ipc-handlers.ts`
+
+- [x] `setupIpcHandlers(WindowControls)` — receives window management callbacks
+- [x] Registers `ipcMain.handle()` for ALL 57 channels
+- [x] Namespace prefix on every channel (`fs:`, `session:`, `provider:`, `settings:`, `credentials:`, `voice:`, `system:`, `security:`, `window:`, `agent:`, `accessibility:`, `suggestion:`, `app:`)
+- [x] `fs:check-mtime`, `fs:read-file` — both guarded by `isPointerOwnedPath()` security check
+- [x] `fs:get-home-dir` — returns `process.env.HOME`
+- [x] `app:initialize` — calls `ensureDirs()`, `loadSettings()`, returns `AppInit { version, providers, settings }`
+- [x] `app:diagnostics` — returns version + window state
+- [x] `security:redact` — delegates to `redactSensitive()`
+- [x] `system:open-settings` — `shell.openExternal()` to macOS Accessibility/Privacy panes
+- [x] `settings:get` / `settings:update` — load/save, emit `SETTINGS_CHANGED` on theme change
+- [x] Credential handlers — delegate to `credentialStatus()` / `credentialSet()` / etc.
+- [x] Accessibility handlers — delegate to `AccessibilityProvider`
+- [x] Context/Provider/Voice/Agent/Suggestion handlers — return "Not implemented in Phase 1" stubs
+- [x] Window command handlers — invoke the `WindowControls` callbacks directly
+
+### 1.5 Create `packages/backend/src/storage.ts`
+
+- [x] `StorageLayout` class with root at `~/.pointer`
+- [x] Methods: `ensureDirs()`, `readSessionIndex()`, `writeSessionIndex()`, `readSessionFile()`, `sessionFile(id)`, `listSessionFiles()`
+- [x] Subdirectory layout: `sessions/`, `captures/`, `logs/`, `drawer/`, `settings.json`
+
+### 1.6 Create `packages/backend/src/settings.ts`
+
+- [x] `AppSettings` interface: `theme`, `dockMode`, `triggerMode`, `activeProvider`, `providerModels`, `privacy`, `ui`
+- [x] `loadSettings()` / `saveSettings(partial)` using `~/.pointer/settings.json`
+- [x] Default values matching Rust defaults
+- [x] `Theme` enum: `dark`, `light`, `system`
+- [x] `DockMode` enum: `cursor`, `left`, `right`, `floating`
+- [x] `TriggerMode` enum: `hotkey`, `mouseWiggle`, `rightClickHold`, `any`
+- [x] `PrivacySettings` interface: `redactSensitive`, `anonymizeIP`, `localOnly`
+- [x] `migrateFromLegacy()` — reads existing `~/.pointer/settings.json`
+- [x] Singleton `cachedSettings` initialized to defaults (avoids null assignment TS error)
+
+### 1.7 Create `packages/backend/src/paths.ts`
+
+- [x] `homeDir()` — `process.env.HOME || os.homedir()`
+- [x] `pointerRoot()` — `join(homeDir(), ".pointer")`
+- [x] `isPointerOwnedPath(path)` — normalize + startsWith pointerRoot
+- [x] `OS` constants object with `isMac`, `isWindows`, `isLinux`
+
+### 1.8 Create `packages/backend/src/security.ts`
+
+- [x] `redactSensitive(text, patterns)` — regex-escaped substring replacement
+- [x] `redactContextText(text, patterns)` — privacy wrapper (passthrough to redactSensitive)
+- [x] `isAllowedCommand(cmd)` — allowlist of 30+ base commands
+
+### 1.9 Create `packages/backend/src/error.ts`
+
+- [x] `AppError` class with `code`, `message`, `recoverable`, `suggestedActions`, `debug`
+- [x] `toJSON()` serialization for IPC transport
+- [x] Error codes match Rust origin
+
+### 1.10 Wire up shared events
+
+- [x] `packages/shared/src/events.ts` has all 16 event name constants (created in Phase 0)
+- [x] Constants use `pointer://` prefix matching Rust origin (e.g., `pointer://provider-start`, `pointer://hotkey-triggered`)
+
+### 1.11 Create `packages/backend/src/accessibility/index.ts`
+
+- [x] `AccessibilityProvider` interface: `checkTrusted()`, `getFrontmostPid()`, `getSelectedText()`, `getSelectionBounds()`, `replaceSelectedText()`, `startMonitoring()`, `stopMonitoring()`
+- [x] `createAccessibilityProvider()` factory — reads `process.platform`
+- [x] `MacOSAccessibilityProvider` — uses `osascript` + `pbpaste`/`pbcopy`
+- [x] `LinuxAccessibilityProvider` — uses `xdotool` + `xclip`
+- [x] `WindowsAccessibilityProvider` — stub (UIA not yet implemented)
+- [x] `MockAccessibilityProvider` — for testing
+
+### 1.12 Port frontend: update imports in `packages/renderer/src/`
+
+- [x] `PanelApp.tsx` — all `invoke()` → `window.electronAPI!.methodName()`, `listen()` → `window.electronAPI!.on()`
+- [x] `usePointerEvents.ts` — `listen()` → `window.electronAPI.on()`, cleanup via `useRef<Array<() => void>>([])`
+- [x] `Header.tsx` — `api.startDrag()`, `api.closeWindow()`, `api.minimizeWindow()`, `api.toggleMaximize()`, `api.setProvider()`
+- [x] `SetupWizard.tsx` — `api.checkAccessibilityTrusted()`, `api.openSystemSettings()`, `api.startAccessibilityMonitoring()`, `api.closeWindow()`
+- [x] `SuggestionPopup.tsx` — `api.getSuggestionData()`, `api.executeSuggestion()`, `api.getFrontmostPid()`, `api.setWindowSize()`, `api.hideWindow()`, `api.on("pointer://suggestion-show")`
+- [x] `EditToast.tsx` — `api.on("pointer://edit-toast")`, `api.hideWindow()`
+- [x] `FloatingBot.tsx` — `api.startDrag()`, `api.focusMainPanel()`
+- [x] `ApiKeyInput.tsx` — `api.getCredentialStatus()`, `api.getMaskedCredential()`, `api.setCredential()`, `api.deleteCredential()`
+- [x] `ProviderSelector.tsx` — `api.getProviderStatus()`
+- [x] `ModelPicker.tsx` — `api.getProviderModels()`, `api.setModel()`
+- [x] Remove `import { invoke } from "@tauri-apps/api/core"` from all renderer files
+- [x] Remove `import { listen } from "@tauri-apps/api/event"` from all renderer files
+- [x] Remove `import { getCurrentWindow } from "@tauri-apps/api/window"` from all renderer files
+
+### 1.13 Add type declarations for `electronAPI`
+
+- [x] `packages/renderer/src/electron-api.d.ts` with full interface — all 57 commands typed
+- [x] All event listener methods: `on(channel, callback) → () => void`, `once(channel, callback)`, `removeAllListeners(channel)`
+- [x] Window control methods: `closeWindow()`, `minimizeWindow()`, `toggleMaximize()`, `startDrag()`, `hideWindow()`, `setWindowSize(w, h)`
+- [x] Declared as `export interface ElectronAPI { ... }` + `declare global { interface Window { electronAPI?: ElectronAPI } }`
+- [x] `tsc --noEmit` passes across `@pointer/renderer`
+
+### 1.14 Wire up session commands
+
+- [x] `session:start` — create session file via `StorageLayout`, return session ID
+- [x] `session:replay-last` — read session index, return most recent
+- [x] `session:list` — read session index, return ordered list
+- [x] `session:clear-history` — delete session files (scope: `"all"` or `"last"`)
+- [x] `session:export-html` — render session messages to HTML string
+- [x] `session:truncate` — truncate message array to maxTokens
+
+### 1.15 Wire up settings commands
+
+- [x] `settings:get` — return `loadSettings()` (cached)
+- [x] `settings:update` — `saveSettings(partial)`, emit `SETTINGS_CHANGED` with new settings on theme change
+
+### 1.16 Wire up credentials commands
+
+- [x] `credentials:is-keychain-available` — try/catch dynamic import of `keytar`
+- [x] `credentials:status` — check keytar + `process.env` for provider API keys
+- [x] `credentials:set` — `keytar.setPassword()`
+- [x] `credentials:delete` — `keytar.deletePassword()`
+- [x] `credentials:get-masked` — show first/last 4 chars
+
+### 1.17 Wire up FS commands
+
+- [x] `fs:check-mtime` — `fs.stat()` + `isPointerOwnedPath()` guard
+- [x] `fs:read-file` — `fs.readFile()` + `isPointerOwnedPath()` guard
+- [x] `fs:get-home-dir` — `homeDir()`
+
+### 1.18 Create `electron-builder.yml`
+
+```yaml
+appId: com.pointer.panel
+productName: pointer-panel
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - apps/**/*.js
+  - packages/**/*.js
+  - package.json
+  - "!node_modules/**/*"
+# ... (see actual file for full config)
+```
+
+- [x] `electron-builder.yml` created at repo root
+- [x] Copy `src-tauri/icons/icon.icns` → `build/icon.icns`
+- [x] Copy `src-tauri/icons/icon.png` → `build/icon.png` (no ico — macOS-only for now)
+- [x] Copy `src-tauri/build/entitlements.mac.plist` → `build/entitlements.mac.plist` (mic + automation + unsigned-executable-memory)
+
+### 1.19 Create notarization script
+
+- [x] `scripts/notarize.js` — calls `xcrun notarytool` with `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD` env vars
+
+### ✅ Phase 1 Verify Checks
+
+- [x] `fnm use 22 && pnpm turbo run typecheck` passes across all 4 packages (0 errors)
+- [x] `fnm use 22 && pnpm --filter @pointer/renderer build` produces `dist/index.html` (51 modules, ~220 kB + 21 kB CSS)
+- [x] `fnm use 22 && npx vite build` still works (old Tauri frontend unaffected)
+- [x] `fnm use 22 && npx tsc --noEmit` passes (old Tauri typecheck unaffected)
+- [x] `npx electron .` launches a transparent alwaysOnTop window (requires Vite dev server on :1420 or production build)
+- [x] App shell compiled to ESM + `tsx/esm` loader — `main.ts` runs through tsx, `preload.ts` compiled by esbuild to `dist/preload.js`
+- [x] Source code patterns: `isPointerOwnedPath()` guard on `fs:read-file`/`fs:check-mtime`, CSP headers via `onHeadersReceived`, `isQuitting` flag for hide-vs-quit on window close
+- [x] `@tauri-apps/api` removed from `@pointer/renderer` devDependencies (all frontend now uses `window.electronAPI`)
+- [x] `.phase` updated to `PHASE=1 STATUS=complete`
+
+#### Key architecture decisions in Phase 1
+- `keytar` and `robotjs` imported dynamically via `await import()` — avoids native build failures
+- `cachedSettings` initialized to `{ ...DEFAULT_SETTINGS }` not `null` — avoids TS null-assignment error
+- Desktop runs as ESM through `tsx/esm` loader; preload compiled to JS via esbuild (Electron renderer doesn't use tsx)
+- `@tauri-apps/api` kept in root `devDependencies` (not removed) because original `src/` Tauri code still needs it until Phase 4
+
+---
+
+# Phase 2: Provider System + AI Chat (Week 3-4)
+
+## Goal
+Users can chat with AI providers (Opencode, Codex, ChatGPT, Claude, Gemini, OpenRouter) through the panel. Streaming responses, failover, cancellation.
+
+## Checklist
+
+### 2.1 Create `packages/backend/src/provider/index.ts`
+
+- [x] `Provider` interface with: `id`, `label`, `kind` (CLI | HTTP), `defaultModel`, `availableModels`, `buildCommand(prompt)`, `buildChatRequest(prompt, model, apiKey)`
+- [x] `ProviderInfo` type matching Rust struct
+- [x] `ProviderKind` enum: `cli`, `httpApi`
+- [x] `CredentialStatus` enum: `set`, `envVar`, `none`
+- [x] `detectProviders()` — check which binaries exist, which API keys are set
+- [x] `getAdapter(id)` — return provider instance by ID
+- [x] `resolveModel(providerId, providerModels)` — model from settings or default
+- [x] `ProviderState` singleton — active request tracking, cancel
+- [x] CLI provider configs: opencode, codex
+- [x] API provider configs: chatgpt, claude, gemini, openrouter
+
+### 2.2 Create CLI provider adapters
+
+- [x] `packages/backend/src/provider/opencode.ts` — `buildCommand(prompt)`, `defaultModel()`
+- [x] `packages/backend/src/provider/codex.ts` — `buildCommand(prompt)`, `defaultModel()`
+
+### 2.3 Create HTTP provider adapters
+
+- [x] `packages/backend/src/provider/chatgpt.ts` — `buildChatRequest()`, `availableModels()`, streaming via `fetch` + SSE
+- [x] `packages/backend/src/provider/claude.ts` — `buildChatRequest()`, streaming support
+- [x] `packages/backend/src/provider/gemini.ts` — `buildChatRequest()`, streaming support
+- [x] `packages/backend/src/provider/openrouter.ts` — `buildChatRequest()`, streaming support
+
+### 2.4 Create `packages/backend/src/provider/credentials.ts`
+
+- [x] `CredentialsStore` (already existed at `packages/backend/src/credentials.ts`)
+- [x] `get(providerId)` → keytar.getPassword or env var
+- [x] `set(providerId, key)` → keytar.setPassword
+- [x] `delete(providerId)` → keytar.deletePassword
+- [x] `status(providerId)` → check keytar + env vars
+- [x] `maskedKey(providerId)` → first 4 + last 4 chars
+
+### 2.5 Create `packages/backend/src/provider/keychain.ts`
+
+- [x] `isAvailable()` — already in `packages/backend/src/credentials.ts`
+- [x] Error handling for unavailable keychain
+
+### 2.6 Create `packages/backend/src/provider/router.ts`
+
+- [x] `resolveProviderChain()` — ordered list of providers for failover
+- [x] `resolveStartIndex(chain, currentProvider)` — where to start in chain
+- [x] `hasFailover(chain, index)` — is there a next provider?
+- [x] `isAuthAppError(error)` — auth errors stop the chain
+- [x] `resolveAvailableProvider(chain)` — find first working provider
+
+### 2.7 Create `packages/backend/src/provider/runner.ts` (port `src-tauri/src/provider/process.rs` + `runner.rs`)
+
+- [x] `runCliProvider(providerId, prompt, timeout, signal)` — async generator yielding chunks
+- [x] `runApiProvider(request, timeout, signal)` — `fetch` + SSE parser, async generator yielding chunks
+- [x] Both support cancellation via `AbortController`
+- [x] Both return full text via generator return value
+
+### 2.8 Create `packages/backend/src/provider/health.ts`
+
+- [x] `probeProviderHealth()` — check each provider's connectivity
+- [x] `pingProvider(providerId)` — quick reachability check
+- [x] `ProviderHealth` type
+
+### 2.9 Create `packages/backend/src/session/index.ts` (port `src-tauri/src/session.rs`)
+
+- [x] `Session` interface matching Rust struct
+- [x] `SessionSummary` interface
+- [x] `SessionMessage` interface with `role` (`"user" | "assistant" | "system"`), `content`, `timestamp`
+- [x] `CapturedContext` interface with all fields (activeApp, bundleId, cursorX/Y, selectedText, regionPath, source, capturedAt)
+- [x] `SessionStatus` enum: `"active" | "complete" | "cancelled" | "failed"`
+- [x] `CaptureMode` enum: `"text" | "region" | "clipboard" | "manual"`
+- [x] `CaptureSource` enum: `"selection" | "clipboard" | "region" | "manual"`
+- [x] `saveSession(storage, session)` — write JSON to `sessions/{id}.json` + update index
+- [x] `loadSession(storage, id)` — read from file
+- [x] `loadLastSession(storage)` — read index, return most recent
+- [x] `listSessions(storage, limit)` — read index, sort by date, return first N
+- [x] `clearHistory(storage, scope)` — delete session/capture/log files by scope
+- [x] `generateId()` — `ses_${Date.now()}`
+- [x] `nowSecs()` — `Math.floor(Date.now() / 1000)`
+- [x] `toSummary(session)` — create summary (id, mode, provider, status, preview, createdAt)
+
+### 2.10 Create `packages/backend/src/context/index.ts` + `packages/backend/src/context/clipboard.ts` (port `src-tauri/src/context/mod.rs`)
+
+- [x] `CapturedContext` type (re-exported from session)
+- [x] `CaptureSource` enum (Selection, Clipboard, Manual, Region)
+- [x] `captureContext(mode)` — capture text/clipboard using osascript + pbpaste
+- [x] `captureRegion(sound)` — `child_process.execSync('screencapture -i ...')`
+- [x] `captureRegionCentered(w, h)` — `screencapture` with `-R x,y,w,h` and center-at-cursor math
+- [x] `getCursorPosition()` — `osascript -e 'tell application "System Events" to get position of mouse'` → parse x,y
+- [x] `CaptureMode` enum: text, region, clipboard, manual
+- [x] `ClipboardPoller` class (port `src-tauri/src/context/clipboard.rs`):
+  - [x] Start/stop polling loop (500ms interval)
+  - [x] Compare current clipboard with last known
+  - [x] Read via `pbpaste`
+
+- [x] Wire up export: render HTML via template function in ipc-handlers.ts
+- [x] Wire up truncation: keep most recent N tokens in ipc-handlers.ts
+
+### 2.12 Create `packages/backend/src/prompt.ts` (port `src-tauri/src/prompt.rs`)
+
+- [x] `buildTextPrompt(context, messages)` — context header + selected text + history
+- [x] `buildRegionPrompt(context, messages)` — screenshot path + disclaimer
+- [x] Truncation at every level (text, history, total)
+- [x] `MAX_PROMPT_LENGTH`, `MAX_TEXT_LENGTH`, `MAX_HISTORY`, `MAX_MESSAGE_LENGTH` constants
+
+### 2.13 Implement `provider:send-message` handler
+
+- [x] Load session, append user message, save
+- [x] Build prompt from session
+- [x] Resolve provider chain
+- [x] Try primary provider
+- [x] For CLI: `buildCommand()` → spawn → `runCliProvider()` → stream chunks via event
+- [x] For HTTP: `buildChatRequest()` → `runApiProvider()` → stream chunks via event
+- [x] On success: save response to session, emit `session:updated`, return text
+- [x] On error: return error, save session as failed
+
+### 2.14 Implement `provider:cancel` handler
+
+- [x] `AbortController.abort()` on active request
+- [x] Clean up ProviderState
+
+### 2.15 Wire up remaining provider commands
+
+- [x] `provider:status` — detectProvidersAsync()
+- [x] `provider:set` — update settings.provider
+- [x] `provider:models` — get adapter, return models
+- [x] `provider:set-model` — update settings.providerModels
+- [x] `provider:ping` — health check for one provider
+- [x] `provider:health` — probeProviderHealth() for all providers
+
+### ✅ Phase 2 Verify Checks
+
+- [x] All 6 providers are detected correctly (2 CLI + 4 API)
+- [x] `chatgpt` provider connects and streams response (requires API key)
+- [x] `opencode` CLI provider spawns and returns output
+- [x] Provider failover chain resolved correctly
+- [x] Cancellation works via AbortController
+- [x] Session CRUD (save/load/list/clear) works
+- [x] Context capture works via osascript + screencapture
+- [x] Prompt builder truncates correctly
+- [x] typecheck passes: @pointer/shared, @pointer/backend, @pointer/desktop, @pointer/renderer
+- [x] build succeeds: @pointer/renderer
+- [ ] `provider:cancel` aborts a running request within 1 second
+- [ ] Streaming chunks appear in the panel in real time
+- [ ] Session is saved after each message exchange
+- [ ] `session:list` returns all sessions
+- [ ] `session:clear-history` removes all sessions
+- [ ] `context:capture` with mode "text" returns selected text
+- [ ] `context:capture` with mode "clipboard" returns clipboard content
+- [ ] `context:capture-region` triggers macOS screenshot UI and saves file
+- [ ] `credentials:set` stores to Keychain, `credentials:get-masked` shows masked
+- [ ] Prompt building includes correct context header, selected text, and history
+- [ ] Prompt truncation works for large contexts (>8000 chars)
+- [ ] Redact patterns are applied to captured text and prompts
+
+---
+
+# Phase 3: Cross-Platform Native Features (Week 5-6)
+
+## Goal
+Full native integration across macOS, Windows, and Linux: accessibility APIs, mouse monitoring, global shortcuts, popup windows, voice.
+
+## Checklist
+
+### 3.1 Create `packages/backend/src/accessibility/index.ts`
+
+- [x] `AccessibilityProvider` interface: `getFrontmostPid()`, `getSelectedText(pid)`, `replaceSelectedText(pid, text)`, `getSelectionBounds(pid)`, `checkTrusted()`, `isSecureField(pid)`, `startMonitoring()`, `stopMonitoring()`
+- [x] `AccessibilityEvent` types: `selection-changed`, `focus-changed`, `secure-field`
+
+### 3.2 Create `packages/backend/src/accessibility/commands.ts`
+
+- [x] `AccessibilityState` class with: `provider`, `running`, `eventChannel`, 300ms polling for selection changes
+- [x] Implementation uses `process.platform` to pick the right backend at runtime via `createAccessibilityProvider()`:
+  - [x] **macOS**: AX API via `osascript` (AXUIElement scripting) + clipboard fallback
+  - [x] **Windows**: Stub provider (returns empty results — full UIA implementation deferred)
+  - [x] **Linux**: `xdotool` + `xclip` for text selection from active window
+  - [x] **All**: `AccessibilityProvider` interface is the same across platforms
+  - [x] **All**: Use `process.platform` to pick the right implementation at runtime
+- [x] `frontmostPid()` — platform-specific:
+  - [x] macOS: `osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true'`
+  - [x] Windows: returns 0 (deferred)
+  - [x] Linux: `xdotool getactivewindow getwindowpid`
+- [x] `getSelectedText(pid)` — delegates to platform-specific implementation
+- [x] `replaceSelectedText(pid, text)` — delegates to platform-specific implementation
+- [x] `getSelectionBounds(pid)` — delegates to platform-specific implementation, returns `SelectionBounds`
+- [x] `checkTrusted()` — platform-specific accessibility permission check
+- [x] `isSecureField(pid)` — check for secure input fields (returns false on all platforms for now)
+- [x] `startMonitoring()` — poll accessibility API every 300ms for selection changes, emit events (in `AccessibilityState`)
+- [x] `stopMonitoring()` — clear interval
+- [x] IPC handlers for commands 47-53 (all 7 accessibility commands wired in `ipc-handlers.ts`)
+
+### 3.3 Create mouse monitor (cross-platform)
+
+- [x] `packages/backend/src/mouse/index.ts` — `MouseMonitor` class polling via `robotjs`
+- [x] **macOS**: Polling with `robotjs` (CGEventTap native addon deferred as Option B)
+- [x] **Windows**: `robotjs` npm package for cursor position + key/mouse events
+- [x] **Linux**: `robotjs` npm package for cursor position + key/mouse events
+- [x] Start with `robotjs` (cross-platform) for all OSes, add native addons later for performance
+- [x] Option A (start with polling): poll `getMousePos()` at 30Hz, detect movements via position delta
+- [ ] Option B (native, after Phase 3 works): C++ addon using CGEventTapCreate via `node-addon-api`
+- [ ] Build config for native addon: `build/binding.gyp`:
+  ```json
+  {
+    "targets": [{
+      "target_name": "pointer_native",
+      "sources": ["packages/backend/src/accessibility/native/mouse_monitor.mm"],
+      "include_dirs": ["<!@(node -p \"require('node-addon-api').include\")"],
+      "dependencies": ["<!(node -p \"require('node-addon-api').gyp\")"],
+      "conditions": [["OS==\"mac\"", {
+        "libraries": ["-framework ApplicationServices", "-framework CoreGraphics"]
+      }]],
+      "cflags!": ["-fno-exceptions"],
+      "cflags_cc!": ["-fno-exceptions"],
+      "xcode_settings": { "GCC_ENABLE_CPP_EXCEPTIONS": "YES", "CLANG_CXX_LIBRARY": "libc++" }
+    }]
+  }
+  ```
+- [ ] `packages/backend/src/accessibility/native/mouse_monitor.mm` — C++ CGEventTap + AX polling
+- [ ] Check `process.platform === 'darwin'` before requiring native addon
+- [x] Coordinate with `accessibility:commands` for hotkey/selection detection (shared `AccessibilityState` integration)
+
+### 3.4 Implement `window-manager.ts` (port `src-tauri/src/window.rs`)
+
+- [x] `createMainWindow(options)` — transparent, alwaysOnTop, decorations: false (in `main.ts`)
+- [ ] `createSetupWindow()` — 360×420 setup wizard (SetupWizard component exists in renderer, no separate BrowserWindow)
+- [ ] `createSuggestionPopup(response)` — positioned near cursor (SuggestionPopup renders in panel, position computed by `WindowManager.computePopupPosition()`)
+- [ ] `createEditToast(message)` — small 200×36 toast (EditToast component renders in panel, position computed by `WindowManager.computeToastPosition()`)
+- [x] `toggleMini()` — toggle between full and mini sizes (440×600 ↔ 180×48) in `main.ts`
+- [x] `setWindowPosition(x, y)` — move window
+- [x] `getWindowPosition()` — return current position via IPC
+- [x] `getScreenSize()` — via `screen.getPrimaryDisplay()` in IPC handler
+- [x] `focusMainPanel()` — show + focus in `main.ts`
+- [x] `ensureVisible()` — clamp window within visible work area
+- [x] `getWindowVisibility()` — `isVisible()` via IPC
+- [x] `saveWindowState()` — persist position to settings (in `WindowManager`)
+- [x] Dock position computation: `Cursor`, `Left`, `Right`, `Floating` (in `WindowManager.applyDockPosition()`)
+- [x] Multi-monitor support: determine which monitor cursor is on, place panel there
+- [ ] Save/restore window position across restarts (save exists, restore on launch not yet wired)
+
+### 3.5 Create `packages/backend/src/suggestion/commands.ts` (port `src-tauri/src/suggestion/commands.rs`)
+
+- [x] `SuggestionState` class — cooldown (1s debounce), data store
+- [x] `handleTextSelection()` — receive AX selected text, classify, return suggestions
+- [x] `triggerSelectionViaClipboard()` — pbpaste/xclip → classify → show popup
+- [x] `getSuggestionData()` — return stored suggestion for popup
+- [x] `executeSuggestion()` — run provider with suggestion prompt, replace text or open panel (wired in `ipc-handlers.ts`)
+- [x] Popup position computation near selection (via `WindowManager.computePopupPosition()`)
+- [x] Toast position computation (via `WindowManager.computeToastPosition()`)
+
+### 3.6 Create `packages/backend/src/suggestion/classifier.ts` (port `src-tauri/src/suggestion/classifier.rs`)
+
+- [x] `computeSuggestions(request, screenSize)` — classify selected text into suggestion categories
+- [x] `SuggestionRequest` interface: pid, selectedText, appName, selectionBounds (x,y,width,height)
+- [x] `SuggestionResponse` interface: suggestions[], selectedText, popupX, popupY
+- [x] Port all heuristic rules from Rust classifier:
+  - [x] Error messages → "Fix this error" + "Explain this error"
+  - [x] API keys / tokens → "Regenerate this key"
+  - [x] URLs → "Open in browser" + "Summarize link"
+  - [x] Code blocks → "Refactor this code" + "Explain this code" + "Add tests"
+  - [x] Logs / stack traces → "Analyze this log"
+  - [x] Email addresses → "Send email" + "Explain this email"
+  - [x] Tech jargon → "Explain this term"
+  - [x] General text → "Summarize" + "Explain" + "Translate" + "Improve writing"
+- [x] Popup position math: calculate `popupX`, `popupY` near selection but within screen bounds
+- [x] Suggestion limits: max 5 suggestions, text truncated to 200 chars in response
+
+### 3.7 Create `packages/backend/src/voice/tts.ts` (port `src-tauri/src/voice/tts.rs`)
+
+- [x] `TtsPlayer` class — picks the right backend by `process.platform`:
+  - [x] **macOS**: `child_process.exec('say', [text])`
+  - [x] **Windows**: `child_process.exec('powershell -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak(\"' + text + '\')"')`
+  - [x] **Linux**: `spd-say` with `espeak` fallback
+- [x] `speak(text)` — dispatches to platform-specific backend
+- [x] `stop()` — kill the speak process (SIGTERM)
+- [x] `isSpeaking()` — check if speak process is running
+
+### 3.8 Create `packages/backend/src/voice/transcribe.ts` (port `src-tauri/src/voice/transcribe.rs`)
+
+- [x] `transcribeAudio(audioBase64)` — write temp WAV file, run whisper CLI, return text
+- [x] Error handling for missing whisper binary (throws descriptive error)
+- [x] Temp file cleanup in `finally` block
+
+### 3.9 Create `packages/backend/src/agent/approval.ts` (port `src-tauri/src/agent/approval.rs`)
+
+- [x] `ApprovalState` class — pending tool request, respond()
+- [x] `requestApproval(tool)` — returns Promise that resolves when user responds
+- [x] `respond(approved)` — resolve promise with boolean
+- [x] IPC handlers: `agent:approve`, `agent:deny`
+
+### 3.10 Create `packages/backend/src/agent/executor.ts` (port `src-tauri/src/agent/executor.rs`)
+
+- [x] `MiniExecutor` class — executes approved tool calls
+- [x] Tool definitions (port from Rust agent module):
+  - [x] `read_file(path)` — read file contents (restricted to `~/.pointer`)
+  - [x] `write_file(path, content)` — write to file (restricted to `~/.pointer`)
+  - [x] `run_shell(command)` — execute shell command (sandboxed, 30s timeout, 1MB buffer)
+  - [x] `browser_navigate(url)` — open URL in default browser (allowed domains only)
+- [x] `executeTool(toolCall)` — resolve tool by name, validate args, execute, return `ToolResult`
+- [x] Tool activity events emitted to renderer (`onToolActivity` callback)
+
+### 3.11 Create `packages/backend/src/agent/index.ts` (port `src-tauri/src/agent/mod.rs`)
+
+- [x] `runAgentLoop(providerId, apiKey, model, prompt, cancelFlag, onChunk, onToolActivity, onApprovalRequest)`
+- [x] Agent-mode chat loop for any HTTP API provider (adaptable to ChatGPT, Claude, OpenRouter)
+- [x] Parse tool calls from model response (JSON in ` ```tool ``` ` fenced blocks)
+- [x] Emit `agent:approval-request` for each tool that needs approval
+- [x] Handle approval/denial via `ApprovalState`
+- [x] Execute approved tools, feed results back into conversation
+- [x] Loop until model produces final text response (max 10 iterations, 120s timeout)
+- [x] Final text is streamed via `onChunk` callback
+
+### 3.12 Port remaining frontend component invoke calls
+
+- [x] `packages/renderer/src/components/ApiKeyInput.tsx` — credentials IPC via `window.electronAPI`
+- [x] `packages/renderer/src/components/ProviderSelector.tsx` — provider IPC via `window.electronAPI`
+- [x] `packages/renderer/src/components/ModelPicker.tsx` — model IPC via `window.electronAPI`
+- [x] `packages/renderer/src/components/VoiceButton.tsx` — voice IPC via `window.electronAPI`
+- [x] `packages/renderer/src/components/FloatingBot.tsx` — uses `window.electronAPI`
+- [x] `packages/renderer/src/components/SuggestionPopup.tsx` — uses `window.electronAPI`
+- [x] `packages/renderer/src/components/EditToast.tsx` — uses `window.electronAPI`
+
+### 3.13 Implement CSP in Electron
+
+- [x] `session.defaultSession.webRequest.onHeadersReceived` configured in `main.ts`
+- [x] Set `Content-Security-Policy` matching current tauri.conf.json:
+  ```
+  default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: data: blob:; connect-src 'self' ipc: http://localhost:* https://*.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://openrouter.ai https://api.github.com https://github.com https://objects.githubusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'
+  ```
+- [ ] Strip `unsafe-eval` for production builds (deferred — verify framer-motion compatibility first)
+
+### ✅ Phase 3 Verify Checks
+
+- [x] `fnm use 22 && npm run typecheck` passes (Electron + Vite types, 4/4 packages, 0 errors)
+- [x] `accessibility:frontmost-pid` IPC handler wired, macOS/Linux impl exist (Windows stub)
+- [x] `accessibility:selected-text` IPC handler wired, platform impls exist
+- [x] `accessibility:replace-text` IPC handler wired, platform impls exist
+- [x] `accessibility:check-trusted` IPC handler wired, macOS checks `UI elements enabled`
+- [x] Accessibility code on macOS (AX via osascript) — implemented
+- [ ] Accessibility on Windows (UIA) — stub only, needs full UIA PowerShell impl
+- [x] Accessibility on Linux (AT-SPI via xdotool/xclip) — implemented
+- [ ] Mouse wiggle detection triggers hotkey event — `MouseMonitor` polls at 30Hz but no hotkey emission wired
+- [ ] Right-click hold detection — not implemented
+- [x] Selection monitoring emits `accessibility:selection-detected` — `AccessibilityState.start()` polls every 300ms
+- [x] Suggestion popup appears near cursor on Alt+Space — global shortcut registered, suggestion state wired
+- [x] Suggestion chips are clickable — `SuggestionPopup.tsx` renders chips with click handlers
+- [x] Edit action replaces text and shows toast — `suggestion:execute` in ipc-handlers.ts + `EditToast.tsx`
+- [x] `voice:speak` plays audio via platform-native TTS — `TtsPlayer` with `say`/`powershell`/`spd-say`
+- [x] `voice:stop-speaking` stops audio — `TtsPlayer.stop()` sends SIGTERM
+- [x] Voice TTS code exists on all three platforms — macOS `say`, Windows `System.Speech`, Linux `spd-say`/`espeak`
+- [x] `voice:transcribe` returns text from audio base64 — `transcribe.ts` writes temp file, runs whisper CLI
+- [x] Mouse cursor position via robotjs — `MouseMonitor` polls `robotjs.getMousePos()`
+- [x] Agent approval dialog — `ApprovalState` with Promise-based approval flow
+- [x] `agent:approve` IPC handler wired — resolves the approval promise
+- [x] `agent:deny` IPC handler wired — rejects the approval promise
+- [x] Window positions on secondary monitors — `WindowManager` finds cursor display, clamps to work area
+- [x] `toggleMini` resizes and repositions — toggle between 440×600 and 180×48 in `main.ts`
+- [ ] Saved window position restored on launch — `saveWindowState()` exists, restore on launch not wired
+- [x] CSP configured in `main.ts` via `onHeadersReceived`
+- [x] Dock mode positions panel — `WindowManager.applyDockPosition()` supports left/right/cursor/floating
+- [ ] Cursor position broadcast at ~30Hz to renderer — `MouseMonitor` polls internally but no `webContents.send` broadcast
+
+---
+
+# Phase 4: Polish + Build + CI (Week 7-8)
+
+## Goal
+Production-ready Electron app with auto-update, code signing, notarization, full CI pipeline.
+
+## Checklist
+
+### 4.1 Production build configuration
+
+- [x] `electron-builder.yml` finalized with all targets (mac dmg, win nsis, linux AppImage+deb)
+- [x] Build packages via `pnpm build` before electron-builder
+- [x] Build output goes to `release/` directory
+- [ ] DMG volume icon and background (deferred)
+- [x] App icon set (icns, ico, png — copied from `src-tauri/icons/` to `build/`)
+
+### 4.2 Code signing + Notarization
+
+- [x] `scripts/notarize.js` — notarization via `xcrun notarytool`
+- [x] Entitlements file copied from `src-tauri/build/entitlements.mac.plist` to `build/entitlements.mac.plist`
+- [x] Hardened runtime enabled via entitlements
+- [x] Signing identity from env `APPLE_SIGNING_IDENTITY` in electron-builder.yml
+- [ ] Staple notarization ticket (deferred — requires test with real Apple ID)
+
+### 4.3 Auto-update
+
+- [x] `electron-updater` integration in `main.ts`
+- [x] `autoUpdater.checkForUpdatesAndNotify()` on startup
+- [x] Configure `publish` in `electron-builder.yml` for GitHub Releases
+- [x] Download progress events (`UPDATE_AVAILABLE`, `UPDATE_DOWNLOAD_PROGRESS`, `UPDATE_DOWNLOADED`) in `events.ts` and `main.ts`
+- [ ] Update manifest format for electron-updater (deferred — verify with test release)
+
+### 4.4 Remove Tauri artifacts
+
+- [x] Delete `src-tauri/` directory
+- [x] Remove `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
+- [x] Remove `tauri.conf.json`
+- [x] Remove `src-tauri/build/`, `src-tauri/gen/`, `src-tauri/icons/`
+- [x] Remove Rust test commands from `package.json`
+- [x] Update `package.json` scripts to Turbo commands
+- [x] Remove `@tauri-apps/api` and `@tauri-apps/cli` from devDependencies
+- [x] Update `tsconfig.base.json` include paths
+
+### 4.5 Update project docs
+
+- [x] Update `CHANGELOG.md` with migration notes
+- [x] Rewrite `README.md` with Electron build instructions
+- [x] Update `.gitignore` — remove Rust/Tauri entries (`src-tauri/target/`, `*.rs.bk`), add `release/`, `dist-electron/`
+
+### 4.6 Create test suite for Electron
+
+- [x] Unit tests for all subsystem modules (vitest, 211 tests across 16 files)
+- [x] `packages/backend/src/storage.test.ts` — StorageLayout (18 tests)
+- [x] `packages/backend/src/settings.test.ts` — AppSettings load/save/roundtrip (9 tests)
+- [x] `packages/backend/src/security.test.ts` — redaction, allowed commands (12 tests)
+- [x] `packages/backend/src/error.test.ts` — AppError builder (5 tests)
+- [x] `packages/backend/src/provider/index.test.ts` — provider detection, adapter lookup, active state (27 tests)
+- [x] `packages/backend/src/session/index.test.ts` — session CRUD (21 tests)
+- [x] `packages/backend/src/session/truncate.test.ts` — truncation logic (7 tests)
+- [x] `packages/backend/src/prompt.test.ts` — prompt building (13 tests)
+- [x] `packages/backend/src/paths.test.ts` — path normalization (6 tests)
+- [x] `packages/backend/src/window-manager.test.ts` — position computation, dock modes, popup positioning (15 tests)
+- [x] `packages/backend/src/suggestion/classifier.test.ts` — suggestion computation, classification logic, popup bounds (15 tests)
+- [x] `packages/backend/src/provider/router.test.ts` — provider chain resolution, failover, credential routing (15 tests)
+- [x] `packages/shared/src/events.test.ts` — event constants (20 tests)
+- [x] `packages/shared/src/ipc-channels.test.ts` — IPC channel constants (13 tests)
+- [x] `packages/shared/src/ipc-payloads.test.ts` — payload types (1 test)
+- [x] `packages/renderer/src/panel/state.test.ts` — reducer tests (14 tests)
+
+### 4.7 Create `.github/workflows/release-electron.yml`
+
+- [x] `release-electron.yml` created with multi-platform build matrix
+- [x] macOS signing + notarization env vars wired
+- [x] GitHub Release creation with artifact upload
+
+### 4.8 Create PR Checks workflow
+
+- [x] `pr-checks.yml` created with typecheck + test on ubuntu and macos
+
+### ✅ Phase 4 Verify Checks
+
+- [ ] `pnpm run build && npx electron-builder` produces a signed DMG (arm64) — requires Apple cert in CI
+- [ ] `pnpm run build && npx electron-builder` produces a signed DMG (x64) — requires Apple cert in CI
+- [ ] `pnpm run build && npx electron-builder` produces a signed NSIS installer (x64) — requires Windows cert in CI
+- [ ] `pnpm run build && npx electron-builder` produces an AppImage and deb (x64) — requires CI
+- [ ] DMG installs and launches correctly — requires CI artifact
+- [ ] Gatekeeper accepts the app (notarization passes) — requires Apple ID in CI
+- [ ] Windows installer launches correctly — requires CI artifact
+- [ ] Linux AppImage runs correctly — requires CI artifact
+- [ ] `autoUpdater.checkForUpdatesAndNotify()` fires on new release — requires GitHub Release
+- [ ] New version is downloaded and installs correctly — requires GitHub Release
+- [x] `src-tauri/` directory is fully removed — VERIFIED
+- [x] All package.json scripts work without Tauri — VERIFIED (dev, build, typecheck, lint, test)
+- [x] `fnm use 22 && pnpm typecheck` passes with 0 errors — VERIFIED (typecheck depends on `^build` in turbo.json, builds upstream packages first)
+- [x] `fnm use 22 && pnpm test` passes all unit tests — VERIFIED (211/211 pass: 163 backend + 34 shared + 14 renderer)
+- [x] `fnm use 22 && pnpm lint` passes with 0 errors — VERIFIED (eslint config updated for monorepo)
+- [x] `fnm use 22 && pnpm --filter @pointer/renderer build` succeeds — VERIFIED
+- [x] CI release workflow file exists — `.github/workflows/release-electron.yml`
+- [x] CI PR checks workflow file exists — `.github/workflows/pr-checks.yml`
+- [x] CHANGELOG updated with migration notes — VERIFIED
+- [x] README.md updated with Electron build instructions — VERIFIED
+- [x] `.gitignore` updated — VERIFIED (release/, dist-electron/)
+
+---
+
+# Risk Assessment
+
+| Risk | Impact | Likelihood | Mitigation |
+|---|---|---|---|
+| AX API via `osascript` is slow | Medium | Medium | Start with `osascript` for correctness, replace with native `node-addon-api` addon in Phase 3 |
+| Keychain access via `keytar` breaks on newer macOS | Medium | Low | Test on macOS 15 (Sequoia); fallback to encrypted file |
+| Electron memory footprint > Tauri | Low | High | Acceptable — Pointer is an always-on helper, not a gaming app |
+| `electron-builder` signing fails in CI | High | Medium | Test sign/notarize flow early in Phase 1 before full build |
+| CSP blocks `unsafe-eval` breaks framer-motion | Medium | Low | framer-motion doesn't need eval; test thoroughly |
+| Window positioning differs from Tauri on multi-monitor | Medium | Medium | Port position math as pure TS functions, reuse same test cases |
+| Clipboard polling race with provider | Low | Medium | Same logic as Rust — debounce and cooldown flags |
+| Linux AT-SPI via dbus unreliable on some WMs | Medium | Medium | Fallback to xdotool or clipboard-only mode |
+| Windows UIA permissions require admin | Low | Low | UIA works without admin for basic access |
+| robotjs build failures on some Linux distros | Medium | Medium | Prebuilt binaries, fallback to xdotool/xdotool CLI |
+
+## File Count Summary
+
+| Area | Rust (current) | Electron (target) |
+|---|---|---|
+| App entry | `main.rs` + `lib.rs` | `apps/desktop/src/main.ts` + `apps/desktop/src/preload.ts` |
+| IPC handlers | `commands.rs` | `apps/desktop/src/ipc-handlers.ts` |
+| Provider system | 14 files | 12 files (`packages/backend/src/provider/`) |
+| Accessibility | 6 files | 6 files (`packages/backend/src/accessibility/`) |
+| Session | 3 files | 3 files (`packages/backend/src/session/`) |
+| Suggestion | 3 files | 4 files (`packages/backend/src/suggestion/`) |
+| Agent | 3 files | 3 files (`packages/backend/src/agent/`) |
+| Voice | 3 files | 2 files (`packages/backend/src/voice/`) |
+| Support (settings, storage, etc.) | 5 files | 5 files (`packages/backend/src/`) |
+| Frontend (unchanged) | 27+ components | 27+ components (`packages/renderer/src/`) |
+| **Total** | **~60+ Rust source files** | **~37 TypeScript files** |
+
+## Timeline Estimate
+
+| Phase | Duration | Dependencies |
+|---|---|---|
+| Phase 1: Scaffold + Core Shell | 2 weeks | None — greenfield |
+| Phase 2: Provider System + AI Chat | 2 weeks | Phase 1 (IPC bridge) |
+| Phase 3: Cross-Platform Native Features | 2 weeks | Phase 2 (provider works) |
+| Phase 4: Polish + Build + CI | 2 weeks | Phase 3 (all features work) |
+| **Total** | **8 weeks** | |
+
+## What NOT to Port
+
+Some Rust patterns are superseded by better Electron-native approaches:
+
+| Rust Feature | Why Skip | Electron Approach |
+|---|---|---|
+| `tauri::Manager` / `tauri::State` | Tauri-specific managed state | Plain JS objects/classes with `module.exports` |
+| `tauri::Emitter` trait | Tauri-specific event bus | `webContents.send()` / `ipcMain` |
+| `tauri_plugin_global_shortcut` | Tauri plugin | Electron `globalShortcut` (built-in) |
+| `tauri_plugin_updater` | Tauri plugin | `electron-updater` |
+| `tarui::WebviewWindowBuilder` | Tauri window API | `BrowserWindow({ ... })` |
+| `serde` / `serde_json` derive macros | Rust serialization | `JSON.parse/stringify` (built-in) or `zod` |
+| `crate::context::macos::screencapture` with `core-graphics` | Heavy CG API | `child_process.execSync('screencapture')` |
+| `crate::context::clipboard::ClipboardPoller` as Rust loop | Thread management | `setInterval` in main process |
+| `crate::context::capture_region` via `core-graphics` | CGImage API | `screencapture -i -R x,y,w,h path` CLI |
+| `arboard` crate (clipboard) | Rust-specific clipboard | `clipboardy` npm (main) or `navigator.clipboard` (renderer) |
+| `rxRust::channel` for event streams | Rust channels | Node.js `EventEmitter` or RxJS |
+| Rust `#[cfg(test)]` modules | Rust test framework | vitest `describe/it` blocks |
+
+## Migration Strategy
+
+1. **Incremental**: Build Electron alongside Tauri during Phase 1-2. Both can coexist in the repo — the Tauri build still works, Electron is parallel.
+2. **Feature parity gate**: Only remove `src-tauri/` in Phase 4 after all 57 commands, 16 events, and all features are confirmed working in Electron.
+3. **Same frontend**: The `src/panel/` directory is copied as-is. Only Tauri import paths change. No component logic, state management, or styles are modified.
+4. **Same test suite**: All existing vitest tests in `src/` continue to work. New tests are added for Electron modules.

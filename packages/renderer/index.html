@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pointer Panel</title>
+  <style>
+    body { margin: 0; background: #1a1a2e; color: #e0e0e0; font-family: -apple-system, sans-serif; }
+    #root { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    window.onerror = function(msg, url, line) {
+      document.body.innerHTML += '<div style="position:fixed;top:0;left:0;right:0;background:red;color:#fff;padding:8px;font:12px monospace;z-index:9999">JS ERROR: ' + msg + ' @ ' + url + ':' + line + '</div>';
+    };
+  </script>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

@@ -1,11 +1,13 @@
 ---
 name: pointer-extensions
-description: Pointer extensions and MCP tools — Desktop Service (capture), git/cloud/browser/terminal extensions. Use when asked to "add MCP tool", "fix extension", "pointer capture", "desktop service", "pointer agent", "pointer drawer", or any task touching src/extensions/, src/mcp/, or src/agent/.
+description: Pointer extensions and MCP tools — Desktop Service (capture), git/cloud/browser/terminal extensions. The app framework is migrating from Tauri v2 to Electron monorepo, but MCP tools are independent and unaffected. Use when asked to "add MCP tool", "fix extension", "pointer capture", "desktop service", "pointer agent", "pointer drawer", or any task touching src/extensions/, src/mcp/, or src/agent/.
 ---
 
 # Pointer Extensions & MCP Tools
 
 Extensions are optional, default-off modules that provide extra capabilities to the AI provider. They run as MCP tools (JSON-RPC 2.0 over stdio).
+
+> **Migration note**: The panel framework is migrating from Tauri v2 to Electron monorepo (see `docs/migration-tauri-to-electron.md`), but MCP tools at `src/mcp/` and extensions at `src/extensions/` are **independent and unaffected**. They remain unchanged through all 4 migration phases.
 
 ## Architecture
 
