@@ -35,7 +35,7 @@ async function run(spec) {
   }
 }
 
-const specs = ["window-management.pw", "chat-flow.pw", "chat-advanced.pw", "chat-ux.pw", "suggestions.pw", "provider.pw"];
+const specs = ["window-management.pw", "chat-flow.pw", "chat-advanced.pw", "chat-ux.pw", "suggestions.pw", "provider.pw", "failover-capture.pw"];
 
 (async () => {
   killStaleElectron();

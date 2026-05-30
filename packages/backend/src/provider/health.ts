@@ -10,16 +10,12 @@ export interface ProviderHealth {
 export async function probeProviderHealth(providerId: string): Promise<ProviderHealth> {
   const start = Date.now();
   try {
-    const status = await credentialStatus(providerId);
-    if (status === "none") {
-      return { healthy: false, pingMs: 0, error: "No credentials configured" };
-    }
-
     const adapter = getAdapter(providerId);
     if (!adapter) {
       return { healthy: false, pingMs: 0, error: "Unknown provider" };
     }
 
+    // CLI providers: check if binary exists on PATH (no credentials needed)
     if (adapter.kind === "cli") {
       const { execSync } = await import("child_process");
       try {
@@ -28,6 +24,12 @@ export async function probeProviderHealth(providerId: string): Promise<ProviderH
       } catch {
         return { healthy: false, pingMs: 0, error: "CLI binary not found" };
       }
+    }
+
+    // API providers: check credentials first
+    const status = await credentialStatus(providerId);
+    if (status === "none") {
+      return { healthy: false, pingMs: 0, error: "No credentials configured" };
     }
 
     const pingMs = Date.now() - start;

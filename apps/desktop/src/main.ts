@@ -203,6 +203,12 @@ app.on("ready", () => {
     mainWindow?.webContents.send(EVENTS.HOTKEY_TRIGGERED);
   });
 
+  // Option+R: capture screen region centered on cursor
+  globalShortcut.register("Alt+R", () => {
+    focusMainPanel();
+    mainWindow?.webContents.send(EVENTS.REGION_CAPTURE);
+  });
+
 function checkAccessibilityTrusted(): boolean {
   if (process.platform !== "darwin") return true;
   try {

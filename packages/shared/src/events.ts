@@ -20,6 +20,7 @@ export const EVENTS = {
   UPDATE_AVAILABLE: "pointer://update-available",
   UPDATE_DOWNLOAD_PROGRESS: "pointer://update-download-progress",
   UPDATE_DOWNLOADED: "pointer://update-downloaded",
+  REGION_CAPTURE: "pointer://region-capture",
 } as const;
 
 export type EventName = (typeof EVENTS)[keyof typeof EVENTS];

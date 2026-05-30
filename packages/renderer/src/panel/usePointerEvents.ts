@@ -117,6 +117,23 @@ export function usePointerEvents(dispatch: React.Dispatch<Action>) {
       }),
     );
 
+    fns.push(
+      api.on("pointer://region-capture", async () => {
+        console.log("[pointer] event: region-capture -> capturing region");
+        try {
+          const result = await api.captureRegionCentered(400, 400);
+          if (result && result.path) {
+            console.log("[pointer] event: region captured -> " + result.path);
+            window.dispatchEvent(new CustomEvent("pointer:region-captured", {
+              detail: { path: result.path },
+            }));
+          }
+        } catch (e) {
+          console.error("[pointer] event: region-capture failed", e);
+        }
+      }),
+    );
+
     if (!cancelled) {
       cleanups.current = fns;
       console.log("[pointer] usePointerEvents: all " + fns.length + " listeners registered");

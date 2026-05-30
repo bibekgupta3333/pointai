@@ -22,7 +22,7 @@ export function Composer({ onSend, onCancel, disabled, streaming, placeholder }:
 
   const handleKey = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         send();
       }
