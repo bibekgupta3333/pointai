@@ -42,4 +42,5 @@ export type Action =
   | { type: "SET_ERROR"; error: AppError }
   | { type: "CLEAR_ERROR" }
   | { type: "RESET" }
+  | { type: "SET_PROVIDER"; provider: string }
   | { type: "REPLAY_SESSION"; sessionId: string; provider: string; context: ContextInfo; messages: Message[] };

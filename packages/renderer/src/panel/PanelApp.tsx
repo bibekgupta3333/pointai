@@ -295,7 +295,7 @@ export function PanelApp() {
       data-maximized={maximized || undefined}
       aria-live="polite"
     >
-      <Header provider={state.provider} status={state.status} onReset={hasContent ? handleReset : undefined} />
+      <Header provider={state.provider} status={state.status} onReset={hasContent ? handleReset : undefined} onProviderChange={(id) => dispatch({ type: "SET_PROVIDER", provider: id })} />
 
       {mode === "empty" ? <EmptyState /> : null}
 

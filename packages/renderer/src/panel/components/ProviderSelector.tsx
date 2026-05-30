@@ -37,8 +37,8 @@ export function ProviderSelector({ currentProvider, onSelect }: ProviderSelector
   const current = providers.find((p) => p.id === currentProvider);
   const dotClass = (p: ProviderInfo) => {
     if (!p.available) return "dot--unavail";
-    if (p.credentialStatus === "none") return "dot--warn";
-    return "dot--ok";
+    if (p.kind === "cli" || p.credentialStatus !== "none") return "dot--ok";
+    return "dot--warn";
   };
 
   return (
@@ -62,7 +62,7 @@ export function ProviderSelector({ currentProvider, onSelect }: ProviderSelector
             >
               <span className={`provider-dot ${dotClass(p)}`} />
               <span className="provider-selector__item-label">{p.label}</span>
-              {!p.available && p.credentialStatus === "none" ? (
+              {!p.available && p.credentialStatus === "none" && p.kind !== "cli" ? (
                 <span className="provider-selector__badge">Needs key</span>
               ) : p.credentialStatus === "envVar" ? (
                 <span className="provider-selector__badge provider-selector__badge--env">Env</span>

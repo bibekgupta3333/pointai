@@ -52,6 +52,8 @@ export function reducer(state: AppState, action: Action): AppState {
       };
     case "RESET":
       return { ...INITIAL_STATE };
+    case "SET_PROVIDER":
+      return { ...state, provider: action.provider };
     default:
       return state;
   }

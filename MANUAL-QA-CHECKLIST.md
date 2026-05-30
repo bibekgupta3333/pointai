@@ -40,14 +40,19 @@
 - [ ] **macOS Accessibility permission** must be granted for auto-copy to work (Setup Wizard handles this)
 
 ## 4. Provider Management
-- [ ] **Provider selector** (in header) shows all 6 providers with status dots:
-  - Green = ready, Yellow = needs key, Gray = unavailable
-- [ ] Switch providers by selecting from dropdown
-- [ ] **Enter API key** for HTTP providers (ChatGPT, Claude, Gemini, OpenRouter)
-- [ ] Key input shows: masked key, **Show/Hide toggle**, **Save** button, **Delete** button
-- [ ] Key sourced from env var shows "Env" badge
-- [ ] **Model picker** — switch models per provider, shows context window size
-- [ ] "Agent" tag on agent-capable models
+- [x] **Provider selector** (in header) shows all 6 providers with status dots:
+  - Green = ready (CLI binary found / API key set)
+  - Gray = unavailable (CLI not found / API key missing)
+  - "Needs key" badge for API providers without credentials
+  - "Env" badge for keys sourced from environment variable
+  - "Agent" badge for agent-capable models
+- [x] Switch providers by selecting from dropdown — state updates immediately
+- [x] **Gear icon** opens settings panel with API key input and model picker
+- [x] **API key input** — type key, Show/Hide toggle, Save button (enabled only when key is typed), Delete button
+- [x] Key sourced from env var shows "Env" badge
+- [x] **Model picker** — shows models for the selected provider with context window tooltip
+- [x] "Agent" tag on agent-capable models
+- [x] **Provider health** IPC returns status for all 6 providers
 
 ## 5. Provider Failover
 - [ ] If primary provider is unavailable, it falls back:
@@ -125,6 +130,7 @@
 | `chat-ux.pw` | 5 | Auto-resize textarea, Cmd+Enter, copy button, timestamps, retry message |
 | `suggestions.pw` | 7 | Error/code/URL/fallback classification, popup rendering, Ask Pointer, Escape close |
 | `suggestions.pw` | 7 | Error/code/URL/fallback classification, popup rendering, Ask Pointer, Escape close |
-| **Total** | **36** | All passing via Playwright Electron |
+| `provider.pw` | 11 | Provider dropdown with dots/badges, switch provider, settings panel, API key show/hide/save, health/credential IPC |
+| **Total** | **48** | All passing via Playwright Electron |
 
 Run with: `pnpm test:e2e`

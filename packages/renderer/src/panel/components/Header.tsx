@@ -1,10 +1,14 @@
 import { useCallback, useRef, useState } from "react";
 import type { ElectronAPI } from "../../electron-api";
+import { ProviderSelector } from "./ProviderSelector";
+import { ModelPicker } from "./ModelPicker";
+import { ApiKeyInput } from "./ApiKeyInput";
 
 interface HeaderProps {
   provider: string | null;
   status: string;
   onReset?: () => void;
+  onProviderChange?: (providerId: string) => void;
 }
 
 function TrafficDot({ onClick, color, icon, label }: {
@@ -35,13 +39,14 @@ function TrafficDot({ onClick, color, icon, label }: {
   );
 }
 
-export function Header({ provider, status, onReset }: HeaderProps) {
+export function Header({ provider, status, onReset, onProviderChange }: HeaderProps) {
   const [showSettings, setShowSettings] = useState(false);
   const api = window.electronAPI!;
 
   const handleProviderSelect = useCallback((providerId: string) => {
     api.setProvider(providerId).catch(() => {});
-  }, [api]);
+    onProviderChange?.(providerId);
+  }, [api, onProviderChange]);
 
   return (
     <div className="chat-header">
@@ -52,7 +57,7 @@ export function Header({ provider, status, onReset }: HeaderProps) {
       </div>
       <div className="chat-header__brand">Pointer</div>
       <div className="chat-header__right">
-        <span className="chat-header__provider">{provider ?? "No provider"}</span>
+        <ProviderSelector currentProvider={provider} onSelect={handleProviderSelect} />
         <button className="chat-header__btn" onClick={() => setShowSettings(!showSettings)} title="Provider settings" type="button">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <circle cx="12" cy="12" r="3" />
@@ -81,6 +86,8 @@ export function Header({ provider, status, onReset }: HeaderProps) {
                 <div className="settings-provider__header">
                   <span className="settings-provider__name">{provider ?? "No provider"}</span>
                 </div>
+                {provider ? <ModelPicker providerId={provider} /> : null}
+                {provider ? <ApiKeyInput providerId={provider} /> : null}
               </div>
             </div>
           </div>
